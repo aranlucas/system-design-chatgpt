@@ -259,12 +259,16 @@ async function rpcBody(response: Response): Promise<RpcResult> {
 
 describe("OAuth authorization", () => {
   it("advertises discovery without an error for missing credentials", async () => {
-    const response = await call("/mcp");
-    expect(response.status).toBe(401);
-    const challenge = requiredTestValue(response.headers.get("www-authenticate"));
-    expect(challenge).toContain(`resource_metadata="${METADATA}"`);
-    expect(challenge).toContain('scope="mcp:read"');
-    expect(challenge).not.toContain("error=");
+    const responses = await Promise.all([call("/mcp"), call("/mcp", { method: "POST" })]);
+
+    for (const response of responses) {
+      expect(response.status).toBe(401);
+      const challenge = requiredTestValue(response.headers.get("www-authenticate"));
+      expect(challenge).toMatch(/^Bearer\b/);
+      expect(challenge).toContain(`resource_metadata="${METADATA}"`);
+      expect(challenge).toContain('scope="mcp:read"');
+      expect(challenge).not.toContain("error=");
+    }
 
     const metadata = await call(METADATA);
     expect(metadata.status).toBe(200);

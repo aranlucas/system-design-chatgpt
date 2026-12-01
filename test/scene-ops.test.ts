@@ -165,9 +165,10 @@ describe("add_node", () => {
 
   it("tags agent elements violet, human elements neutral", () => {
     const agent = fresh();
-    applyOk(agent, [{ op: "add_node", label: "A" }], "agent");
+    applyOk(agent, [{ op: "add_node", label: "A", color: "violet" }], "agent");
     const aEl = agent.live()[0];
     expect(elementAttribute(aEl, "strokeColor")).toBe(AGENT_STROKE);
+    expect(elementAttribute(aEl, "strokeColor")).not.toBe(elementAttribute(aEl, "backgroundColor"));
     expect(requiredElementAttribute(aEl, "customData").author).toBe("agent");
 
     const human = fresh();
@@ -501,10 +502,17 @@ describe("sync invariants", () => {
 
   it("keeps bound labels above their container", () => {
     const s = fresh();
-    applyOk(s, [{ op: "add_node", ref: "a", label: "A" }]);
+    applyOk(s, [
+      { op: "add_node", ref: "a", label: "A" },
+      { op: "add_node", ref: "b", label: "B" },
+      { op: "connect", from: "a", to: "b", label: "HTTPS" },
+      { op: "add_note", text: "capacity" },
+    ]);
     const node = s.resolve("a");
     const label = requiredTestValue(s.boundText(node));
     s.changedElements(); // runs fixLabelOrder
     expect(requiredTestValue(label.index) > requiredTestValue(node.index)).toBe(true);
+    const indices = s.live().map((element) => requiredTestValue(element.index));
+    expect(indices).toEqual([...new Set(indices)].toSorted());
   });
 });
