@@ -15,7 +15,7 @@
       }
       body {
         margin: 0;
-        height: 100vh;
+        height: 100dvh;
         display: flex;
         flex-direction: column;
         background: var(--color-background-primary, light-dark(#fff, #181818));
@@ -26,8 +26,9 @@
         display: flex;
         align-items: center;
         gap: 8px;
-        padding: 8px;
+        padding: 10px 12px;
         flex-wrap: wrap;
+        border-bottom: 1px solid var(--color-border-primary, light-dark(#ddd, #444));
       }
       label {
         font-weight: 600;
@@ -36,19 +37,43 @@
       input,
       button {
         font: inherit;
+        min-height: 36px;
         color: inherit;
         padding: 6px 9px;
         border-radius: 6px;
         background: var(--color-background-secondary, light-dark(#f4f4f4, #2c2c2c));
         border: 1px solid var(--color-border-primary, light-dark(#ddd, #444));
       }
+      .library-picker {
+        display: grid;
+        gap: 4px;
+        flex: 1 1 16rem;
+        min-width: 0;
+      }
       select {
-        min-width: 160px;
-        max-width: 320px;
-        flex: 1 1 200px;
+        width: 100%;
+        min-width: 0;
+      }
+      .library-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-self: flex-end;
+        gap: 6px;
       }
       button {
         cursor: var(--cursor-interaction, pointer);
+      }
+      :is(input, select, button):focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 2px;
+      }
+      @media (pointer: coarse) {
+        input,
+        select,
+        button {
+          min-height: 44px;
+          font-size: 16px;
+        }
       }
       button:disabled {
         opacity: 0.5;
@@ -57,11 +82,12 @@
         display: none !important;
       }
       #status {
-        padding: 0 8px 8px;
+        padding: 8px 12px;
+        overflow-wrap: anywhere;
         color: var(--color-text-secondary, light-dark(#666, #aaa));
       }
       #empty {
-        padding: 24px;
+        padding: clamp(14px, 4vw, 24px);
         max-width: 600px;
       }
       #empty h1 {
@@ -74,7 +100,8 @@
       }
       input {
         flex: 1;
-        min-width: 180px;
+        flex-basis: 190px;
+        min-width: 0;
       }
       iframe {
         border: 0;
@@ -86,26 +113,28 @@
   </head>
   <body>
     <header>
-      <label for="diagrams">Your diagrams</label>
-      <select id="diagrams">
-        <option value="">Choose a diagram</option>
-      </select>
-      <button id="refresh" type="button">Refresh library</button>
-      <button id="more" type="button" hidden>Load more</button>
-      <button id="library" type="button" hidden>Library</button>
+      <div class="library-picker">
+        <label for="diagrams">Your diagrams</label>
+        <select id="diagrams">
+          <option value="">Choose a diagram</option>
+        </select>
+      </div>
+      <div class="library-actions">
+        <button id="refresh" type="button">Refresh library</button>
+        <button id="more" type="button" hidden>Load more</button>
+        <button id="library" type="button" hidden>Library</button>
+      </div>
     </header>
     <output id="status" aria-live="polite">Loading your diagrams…</output>
     <section id="empty">
-      <h1>Design together</h1>
-      <p>Choose a diagram above, ask ChatGPT to create one, or open a shared link.</p>
+      <h1>Open a diagram</h1>
+      <p>
+        Choose from your library or ask ChatGPT to create a diagram. To join someone else’s canvas,
+        use their share link.
+      </p>
+      <label for="link">Diagram share link</label>
       <form id="join">
-        <input
-          id="link"
-          type="url"
-          required
-          aria-label="Diagram share link"
-          placeholder="Paste a diagram share link"
-        />
+        <input id="link" type="url" required autocomplete="off" spellcheck="false" />
         <button type="submit">Open diagram</button>
       </form>
       <p>
