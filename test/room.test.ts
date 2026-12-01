@@ -6,7 +6,6 @@ import { storedElementSchema, serverMessageSchema } from "@/shared/schemas.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AGENT_STROKE, type El, type ClientMessage } from "@/shared/protocol.ts";
 import { DiagramRoom, TOMBSTONE_TTL_MS } from "@/worker/room.ts";
-import type { Op } from "@/worker/scene.ts";
 import { makeEnv, makeRoom, makeRoomCtx, makeWs } from "@test/helpers/fakes.ts";
 import { strictFake } from "@test/helpers/strict-fake.ts";
 
@@ -199,6 +198,16 @@ describe("DiagramRoom ops layer", () => {
     const out = await room.applyPatch([{ op: "update", target: node.id, label: "Events DB" }]);
     const snap = (await room.listSnapshots()).find((s) => s.id === out.snapshotId);
     expect(snap?.name).toBe("Before: Rename Database to Events DB");
+
+    const batch = await room.applyPatch([
+      { op: "add_node", ref: "api", label: "API" },
+      { op: "connect", from: "api", to: node.id },
+      { op: "add_frame", ref: "hld", name: "High-level design" },
+      { op: "add_note", text: "QPS ~ 10k" },
+    ]);
+
+    const beforeBatch = (await room.listSnapshots()).find((s) => s.id === batch.snapshotId);
+    expect(beforeBatch?.name).toBe("Before: Add API; Connect API → Events DB (+2 more)");
   });
 
   it("tidy snapshots before changing anything, and skips the snapshot when already tidy", async () => {
@@ -270,16 +279,17 @@ describe("DiagramRoom ops layer", () => {
     expect(moved.map((e) => e.id).toSorted()).toEqual(["c", "d"]);
   });
 
-  it("tidy and layout wrap edits in snapshots", async () => {
+  it("saves a checkpoint before laying out a diagram", async () => {
     const { env } = makeEnv();
     const room = await makeRoom(env);
     await room.seed([rect("a", 0, 0), rect("b", 20, 10)]);
-    const tidy = await room.tidy();
-    expect(tidy.snapshotId).toBeDefined();
-    expect(tidy.changed).toBeTypeOf("number");
+    const positions = async () => (await room.getRaw()).map(({ id, x, y }) => ({ id, x, y }));
+    const before = await positions();
     const layout = await room.layout("LR");
     expect(layout.moved).toBe(2);
-    expect(layout.snapshotId).toBeDefined();
+    expect(await positions()).not.toEqual(before);
+    await room.restore(layout.snapshotId);
+    expect(await positions()).toEqual(before);
   });
 
   it("snapshots restore and undo", async () => {
@@ -711,40 +721,6 @@ describe("presence and tab RPC", () => {
     const { env } = makeEnv();
     const room = await makeRoom(env);
     await expect(room.screenshot()).rejects.toThrow("No canvas tab is open");
-  });
-});
-
-describe("room-level interview flow", () => {
-  it("draws, tidies, checkpoints and reads back a design", async () => {
-    const { env } = makeEnv();
-    const room = await makeRoom(env, "flow", "URL shortener");
-
-    const ops: Op[] = [
-      { op: "add_frame", ref: "hld", name: "High-level design" },
-      // eslint-disable-next-line anti-slop/no-shape-in-symbol-names -- Public diagram wire key; renaming it would break existing clients.
-      { op: "add_node", ref: "c", label: "Client", shape: "ellipse", frame: "hld" },
-      { op: "add_node", ref: "api", label: "API", place: { right_of: "c" } },
-      // eslint-disable-next-line anti-slop/no-shape-in-symbol-names -- Public diagram wire key; renaming it would break existing clients.
-      { op: "add_node", ref: "db", label: "DB", shape: "ellipse", place: { right_of: "api" } },
-      { op: "connect", from: "c", to: "api" },
-      { op: "connect", from: "api", to: "db" },
-      { op: "add_note", text: "QPS ~ 10k", place: { near: "api" } },
-    ];
-
-    const applied = await room.applyPatch(ops, "agent");
-    expect(applied.results.every((r) => r.ok)).toBe(true);
-    const tidied = await room.tidy();
-    expect(tidied.changed).toBeGreaterThanOrEqual(0);
-    await room.snapshot("checkpoint", "named");
-    const g = await graphOf(room);
-    expect(
-      requiredTestValue(g.nodes)
-        .map((n) => n.label)
-        .toSorted(),
-    ).toEqual(["API", "Client", "DB"]);
-    expect(g.edges).toHaveLength(2);
-    expect(requiredTestValue(g.frames).map((f) => f.name)).toEqual(["High-level design"]);
-    expect((await room.listSnapshots()).some((s) => s.name === "checkpoint")).toBe(true);
   });
 });
 

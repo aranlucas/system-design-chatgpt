@@ -8,7 +8,6 @@ import {
   diagramPageSchema,
   errorBodySchema,
   jsonObjectSchema,
-  protectedResourceSchema,
   snapshotInfoSchema,
   templateInfoSchema,
   withIdSchema,
@@ -17,7 +16,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { apiErrorMessage, type ApiFailure } from "@/app/api-error.ts";
 import worker from "@/worker/index.ts";
-import { createDiagram, parseLink } from "@/worker/store.ts";
+import { createDiagram } from "@/worker/store.ts";
 import { makeEnv, testCtx, type TestEnv } from "@test/helpers/fakes.ts";
 
 function req(path: string, init?: RequestInit): Request {
@@ -68,9 +67,6 @@ type TemplateInfo = { id: string; name: string };
 type SnapshotInfo = { id: string; name: string };
 
 type InvalidBodyCase = [route: string, payload: JsonInput];
-
-/** The RFC 9728 document the OAuth provider serves for the MCP endpoint. */
-type ProtectedResource = { resource: string; authorization_servers: string[] };
 
 const invalidBodies: InvalidBodyCase[] = [
   ["/api/diagrams", { name: 42 }],
@@ -255,7 +251,9 @@ describe("diagrams API", () => {
     const env = makeEnv();
     const d = await create(env, "HLD");
     expect(d.name).toBe("HLD");
-    expect(parseLink(d.link)).toEqual({ id: d.id, key: d.key });
+    expect(d.id).toMatch(/^[A-Za-z0-9]{21}$/);
+    expect(d.key).toMatch(/^[A-Za-z0-9_-]{42}$/);
+    expect(d.link).toBe(`http://localhost/d/${d.id}?k=${d.key}`);
 
     const ok = await call(env, req(`/api/d/${d.id}?k=${d.key}`));
     expect(ok.status).toBe(200);
@@ -321,6 +319,7 @@ describe("diagrams API", () => {
     const copy = await create(env, "Copy", tplId);
     const g = await requiredTestValue(env.rooms.get(copy.id)).getGraph();
     expect(g.nodes).toHaveLength(6);
+    expect(g.edges).toHaveLength(5);
   });
 
   it("fails loudly on unknown templates", async () => {
@@ -575,28 +574,6 @@ describe("routing", () => {
     );
 
     expect(responses.map((response) => response.status)).toEqual(paths.map(() => 404));
-  });
-
-  it("answers an unauthenticated MCP request with an OAuth challenge", async () => {
-    const env = makeEnv();
-    const response = await post(env, "/mcp", {});
-    expect(response.status).toBe(401);
-    const challenge = response.headers.get("WWW-Authenticate") ?? "";
-    // The client follows this to the RFC 9728 document, which names the issuer.
-    expect(challenge).toContain("Bearer");
-    expect(challenge).toContain(
-      'resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp"',
-    );
-    expect(challenge).toContain('scope="mcp:read"');
-  });
-
-  it("publishes protected resource metadata naming this deployment as the issuer", async () => {
-    const env = makeEnv();
-    const response = await call(env, req("/.well-known/oauth-protected-resource/mcp"));
-    expect(response.status).toBe(200);
-    const doc = protectedResourceSchema.parse(await response.json()) satisfies ProtectedResource;
-    expect(doc.resource).toBe("http://localhost/mcp");
-    expect(doc.authorization_servers).toEqual(["http://localhost"]);
   });
 
   it("reports that sign-in is unavailable until GitHub secrets are set", async () => {

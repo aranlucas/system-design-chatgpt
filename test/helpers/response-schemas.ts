@@ -33,11 +33,6 @@ export const templateInfoSchema = z.looseObject({ id: z.string(), name: z.string
 
 export const snapshotInfoSchema = templateInfoSchema;
 
-export const protectedResourceSchema = z.looseObject({
-  resource: z.string(),
-  authorization_servers: z.array(z.string()),
-});
-
 export const tokensSchema = z.looseObject({ access_token: z.string(), refresh_token: z.string() });
 
 export const libraryDataSchema = z.looseObject({
