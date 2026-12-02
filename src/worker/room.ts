@@ -762,6 +762,11 @@ export class DiagramRoom extends DurableObject<Env> {
       mermaidResultSchema,
     );
 
+    return this.importMermaidElements(elements);
+  }
+
+  private async importMermaidElements(elements: MermaidResult["elements"]) {
+    // Snapshot after conversion succeeds so a failed tab RPC leaves history untouched.
     const snap = await this.snapshot("before mermaid import", "auto");
     const scene = new Scene(this.els.values());
     const added = scene.addForeign(elements, "agent");

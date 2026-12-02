@@ -426,7 +426,17 @@ describe("addForeign / restoreTo", () => {
     expect(s.resolve("a").version).toBeGreaterThan(vBefore);
   });
 
-  it("survives a JSON round-trip (the R2 snapshot path)", () => {
+  it("restores the saved caption after an icon has been renamed", () => {
+    const s = build([{ op: "add_node", kind: "database", ref: "db", label: "Primary" }]);
+    const snapshot = structuredClone(s.live());
+    s.apply([{ op: "update", target: "db", label: "Replica" }], "agent");
+    expect(labels(s)).toEqual(["Replica"]);
+
+    s.restoreTo(snapshot);
+    expect(labels(s)).toEqual(["Primary"]);
+  });
+
+  it("survives a JSON round-trip (the R2 snapshot path)", async () => {
     const s = build([
       { op: "add_node", ref: "a", label: "A" },
       { op: "add_node", ref: "b", label: "B" },
@@ -434,7 +444,8 @@ describe("addForeign / restoreTo", () => {
       { op: "add_note", text: "n" },
     ]);
 
-    const raw = storedElementsSchema.parse(JSON.parse(JSON.stringify(s.live())));
+    const snapshot = Response.json(s.live());
+    const raw = storedElementsSchema.parse(await snapshot.json());
     const copy = new Scene(raw);
     expect(graphView(copy)).toEqual(graphView(s));
   });

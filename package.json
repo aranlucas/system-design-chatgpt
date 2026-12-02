@@ -73,5 +73,12 @@
       "oxfmt --no-error-on-unmatched-pattern"
     ]
   },
-  "packageManager": "pnpm@12.14.0"
+  "packageManager": "pnpm@12.14.0",
+  "reactDoctor": {
+    "ignore": {
+      "files": [
+        ".cloudflare/output/**"
+      ]
+    }
+  }
 }

@@ -60,6 +60,17 @@ body,
   align-items: center;
   flex-wrap: wrap;
 }
+.home form.row {
+  align-items: flex-end;
+}
+.home form.row label {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+}
+.sd-panel .row > label {
+  flex-basis: 100%;
+}
 .row input,
 .row select {
   flex: 1;

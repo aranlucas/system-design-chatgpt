@@ -468,6 +468,7 @@ const roundBindingCoordinate = (v: number) => Math.round(v * 1e4) / 1e4;
 export class Scene {
   els: Map<string, El>;
   private changed = new Set<string>();
+  private liveGroups?: Map<string, El[]>;
   private refs = new Map<string, string>();
   private lastPlaced: string | null = null;
   private grownFrames = new Set<string>();
@@ -491,6 +492,33 @@ export class Scene {
       .toSorted((a, b) =>
         (a.index ?? "") < (b.index ?? "") ? -1 : (a.index ?? "") > (b.index ?? "") ? 1 : 0,
       );
+  }
+
+  /** Live members in scene order, including members of nested groups. */
+  private groupMembers(group: string | undefined): readonly El[] {
+    if (!group) {
+      return [];
+    }
+
+    if (!this.liveGroups) {
+      const groups = new Map<string, El[]>();
+
+      for (const element of this.live()) {
+        for (const id of new Set(elementAttribute(element, "groupIds"))) {
+          const members = groups.get(id);
+
+          if (members) {
+            members.push(element);
+          } else {
+            groups.set(id, [element]);
+          }
+        }
+      }
+
+      this.liveGroups = groups;
+    }
+
+    return this.liveGroups.get(group) ?? [];
   }
 
   changedElements(): El[] {
@@ -566,6 +594,7 @@ export class Scene {
   private add(el: El): El {
     el.index = generateKeyBetween(this.maxIndex(), null);
     this.els.set(el.id, el);
+    this.liveGroups = undefined;
     this.changed.add(el.id);
 
     return el;
@@ -579,6 +608,10 @@ export class Scene {
       Object.entries(patch).every(([k, v]) => JSON.stringify(el[k]) === JSON.stringify(v))
     ) {
       return el;
+    }
+
+    if (!patch || "groupIds" in patch || "index" in patch || "isDeleted" in patch) {
+      this.liveGroups = undefined;
     }
 
     Object.assign(el, patch);
@@ -651,11 +684,8 @@ export class Scene {
     if (elementAttribute(container, "customData")?.icon) {
       const group = elementAttribute(container, "groupIds")?.at(-1);
 
-      const caption = this.live().find(
-        (e) =>
-          elementAttribute(e, "customData")?.componentLabel &&
-          group &&
-          elementAttribute(e, "groupIds")?.includes(group),
+      const caption = this.groupMembers(group).find(
+        (e) => elementAttribute(e, "customData")?.componentLabel,
       );
 
       if (caption) {
@@ -1646,11 +1676,8 @@ export class Scene {
 
     const group = elementAttribute(el, "groupIds")?.at(-1);
 
-    return this.live().filter(
-      (part) =>
-        elementAttribute(part, "customData")?.componentPart &&
-        group &&
-        elementAttribute(part, "groupIds")?.includes(group),
+    return this.groupMembers(group).filter(
+      (part) => elementAttribute(part, "customData")?.componentPart,
     );
   }
 
@@ -2496,7 +2523,7 @@ export class Scene {
       }
 
       seen.add(gid);
-      const members = live.filter((m) => elementAttribute(m, "groupIds")?.includes(gid));
+      const members = this.groupMembers(gid);
 
       if (!members.some(isBlock)) {
         continue;
