@@ -45,52 +45,7 @@ export function Home() {
     enabled: signedIn !== undefined,
   });
 
-  const diagrams = useInfiniteQuery({
-    queryKey: ["diagrams"],
-    queryFn: ({ pageParam, signal }) => {
-      const params = new URLSearchParams({ limit: "50" });
-
-      if (pageParam) {
-        params.set("cursor", pageParam);
-      }
-
-      return getJson<DiagramPage>(`/api/diagrams?${params}`, signal, isDiagramPage);
-    },
-    initialPageParam: initialCursor(),
-    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
-    enabled: signedIn === true,
-    refetchInterval: 10_000,
-  });
-
-  const items = signedIn ? (diagrams.data?.pages.flatMap((page) => page.items) ?? []) : [];
   const templates = templatesQuery.data ?? [];
-
-  const remove = useMutation({
-    mutationFn: async (diagram: Diagram) => {
-      const response = await fetch(`/api/diagrams/${diagram.id}`, { method: "DELETE" });
-
-      if (!response.ok) {
-        throw new Error("Could not delete diagram. Please try again.");
-      }
-
-      return diagram.id;
-    },
-    onSuccess: async (id) => {
-      await queryClient.cancelQueries({ queryKey: ["diagrams"] });
-      queryClient.setQueryData<InfiniteData<DiagramPage>>(
-        ["diagrams"],
-        (data) =>
-          data && {
-            ...data,
-            pages: data.pages.map((page) => ({
-              ...page,
-              items: page.items.filter((diagram) => diagram.id !== id),
-            })),
-          },
-      );
-      await queryClient.invalidateQueries({ queryKey: ["diagrams"] });
-    },
-  });
 
   const logout = useMutation({
     mutationFn: async () => {
@@ -135,25 +90,12 @@ export function Home() {
     },
   });
 
-  const loading = session.isLoading || (signedIn === true && diagrams.isLoading);
-
   const error = [
     session.error?.message,
     logout.error?.message,
     creation.error?.message,
-    remove.error?.message,
-    ...(signedIn ? [diagrams.error?.message, templatesQuery.error?.message] : []),
+    signedIn ? templatesQuery.error?.message : undefined,
   ].find((message) => message !== undefined && message !== "");
-
-  function removeDiagram(diagram: Diagram) {
-    if (
-      window.confirm(
-        `Delete “${diagram.name}”? This permanently removes its canvas, images and saved versions for everyone.`,
-      )
-    ) {
-      remove.mutate(diagram);
-    }
-  }
 
   return (
     <main className="home">
@@ -193,19 +135,30 @@ export function Home() {
             }}
             className="row"
           >
-            <input
-              placeholder="Name, e.g. Design Twitter"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-            <select value={template} onChange={(e) => setTemplate(e.target.value)}>
-              <option value="">Blank</option>
-              {templates.map((t) => (
-                <option key={t.id} value={t.id} title={t.description}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
+            <label htmlFor="new-diagram-name">
+              Diagram name
+              <input
+                id="new-diagram-name"
+                placeholder="Name, e.g. Design Twitter"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <label htmlFor="new-diagram-template">
+              Template
+              <select
+                id="new-diagram-template"
+                value={template}
+                onChange={(e) => setTemplate(e.target.value)}
+              >
+                <option value="">Blank</option>
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id} title={t.description}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
             <button type="submit" disabled={creation.isPending}>
               {creation.isPending ? "Creating…" : "Create"}
             </button>
@@ -222,40 +175,122 @@ export function Home() {
           <CopyRow key={client} label={client} text={cmd} />
         ))}
       </section>
-      <section className="card">
-        <h2>Your diagrams</h2>
-        {loading && <p className="muted">Loading diagrams…</p>}
-        {error && <p role="alert">{error}</p>}
-        {signedIn && !loading && !error && items.length === 0 && (
-          <p className="muted">No diagrams yet. Create one here or through your agent.</p>
-        )}
-        <ul className="list">
-          {items.map((d) => (
-            <li key={d.id}>
-              <a href={linkFor(d.id, d.key)}>{d.name}</a>
-              <span className="muted">{new Date(d.createdAt).toLocaleString()}</span>
-              <button
-                type="button"
-                className="link"
-                disabled={remove.isPending}
-                aria-label={`Delete ${d.name}`}
-                onClick={() => removeDiagram(d)}
-              >
-                {remove.isPending && remove.variables.id === d.id ? "Deleting…" : "Delete"}
-              </button>
-            </li>
-          ))}
-        </ul>
-        {signedIn && diagrams.hasNextPage && (
-          <button
-            type="button"
-            disabled={diagrams.isFetching}
-            onClick={() => void diagrams.fetchNextPage()}
-          >
-            {diagrams.isFetchingNextPage ? "Loading…" : "Load more diagrams"}
-          </button>
-        )}
-      </section>
+      <DiagramLibrary
+        signedIn={signedIn}
+        checkingSession={session.isLoading}
+        requestError={error}
+      />
     </main>
+  );
+}
+
+interface DiagramLibraryProps {
+  signedIn: boolean | undefined;
+  checkingSession: boolean;
+  requestError: string | undefined;
+}
+
+function useDiagramLibrary(signedIn: boolean | undefined) {
+  const queryClient = useQueryClient();
+
+  const diagrams = useInfiniteQuery({
+    queryKey: ["diagrams"],
+    queryFn: ({ pageParam, signal }) => {
+      const params = new URLSearchParams({ limit: "50" });
+
+      if (pageParam) {
+        params.set("cursor", pageParam);
+      }
+
+      return getJson<DiagramPage>(`/api/diagrams?${params}`, signal, isDiagramPage);
+    },
+    initialPageParam: initialCursor(),
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled: signedIn === true,
+    refetchInterval: 10_000,
+  });
+
+  const items = signedIn ? (diagrams.data?.pages.flatMap((page) => page.items) ?? []) : [];
+
+  const remove = useMutation({
+    mutationFn: async (diagram: Diagram) => {
+      const response = await fetch(`/api/diagrams/${diagram.id}`, { method: "DELETE" });
+
+      if (!response.ok) {
+        throw new Error("Could not delete diagram. Please try again.");
+      }
+
+      return diagram.id;
+    },
+    onSuccess: async (id) => {
+      await queryClient.cancelQueries({ queryKey: ["diagrams"] });
+      queryClient.setQueryData<InfiniteData<DiagramPage>>(
+        ["diagrams"],
+        (data) =>
+          data && {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              items: page.items.filter((diagram) => diagram.id !== id),
+            })),
+          },
+      );
+      await queryClient.invalidateQueries({ queryKey: ["diagrams"] });
+    },
+  });
+
+  return { diagrams, items, remove };
+}
+
+function DiagramLibrary({ signedIn, checkingSession, requestError }: DiagramLibraryProps) {
+  const { diagrams, items, remove } = useDiagramLibrary(signedIn);
+  const loading = checkingSession || diagrams.isLoading;
+  const error = requestError ?? remove.error?.message ?? (signedIn && diagrams.error?.message);
+
+  function removeDiagram(diagram: Diagram) {
+    if (
+      window.confirm(
+        `Delete “${diagram.name}”? This permanently removes its canvas, images and saved versions for everyone.`,
+      )
+    ) {
+      remove.mutate(diagram);
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>Your diagrams</h2>
+      {loading && <p className="muted">Loading diagrams…</p>}
+      {error && <p role="alert">{error}</p>}
+      {signedIn && !loading && !error && items.length === 0 && (
+        <p className="muted">No diagrams yet. Create one here or through your agent.</p>
+      )}
+      <ul className="list">
+        {items.map((d) => (
+          <li key={d.id}>
+            <a href={linkFor(d.id, d.key)}>{d.name}</a>
+            <span className="muted">{new Date(d.createdAt).toLocaleString()}</span>
+            <button
+              type="button"
+              className="link"
+              disabled={remove.isPending}
+              aria-label={`Delete ${d.name}`}
+              onClick={() => removeDiagram(d)}
+            >
+              {remove.isPending && remove.variables.id === d.id ? "Deleting…" : "Delete"}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {signedIn && diagrams.hasNextPage && (
+        <button
+          type="button"
+          disabled={diagrams.isFetching}
+          onClick={() => void diagrams.fetchNextPage()}
+        >
+          {diagrams.isFetchingNextPage ? "Loading…" : "Load more diagrams"}
+        </button>
+      )}
+    </section>
   );
 }

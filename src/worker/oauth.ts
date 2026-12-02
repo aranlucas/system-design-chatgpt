@@ -183,8 +183,12 @@ async function startAuthorization(
   oauth: OAuthHelpers,
 ): Promise<Response> {
   const authRequest = await oauth.parseAuthRequest(request);
-  const consent = await oauth.describeConsent(authRequest);
-  const { handle, headers } = await oauth.beginConsent(authRequest);
+
+  const [consent, { handle, headers }] = await Promise.all([
+    oauth.describeConsent(authRequest),
+    oauth.beginConsent(authRequest),
+  ]);
+
   headers.set("content-type", "text/html; charset=utf-8");
 
   return new Response(consentPage(consent, handle, origin), { headers });
