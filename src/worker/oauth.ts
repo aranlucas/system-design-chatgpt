@@ -27,7 +27,7 @@ import {
   TOKEN_ENDPOINT,
   REGISTRATION_ENDPOINT,
 } from "./oauth-paths.ts";
-import { toMcpPrincipal, oauthContextSchema } from "./principal.ts";
+import { toMcpPrincipal, oauthContextSchema, type McpPrincipal } from "./principal.ts";
 
 /** Everything the authorization server can grant. */
 const SCOPES_SUPPORTED = ["mcp:read", "mcp:write"];
@@ -49,6 +49,8 @@ type UpstreamState = { verifier: string };
 /** The resource server's half: token in, MCP handler out. */
 type McpApiHandler = ExportedHandler<Env> & { fetch: NonNullable<ExportedHandler<Env>["fetch"]> };
 
+type HandleMcp = (request: Request, env: Env, principal: McpPrincipal) => Promise<Response>;
+
 /**
  * One provider per origin. The canonical resource is baked in at construction, so
  * the instance is memoized rather than rebuilt per request. A deployment serves
@@ -60,14 +62,17 @@ const providers = new Map<string, OAuthProvider<Env>>();
  * The full provider for a request origin, with `app` handling every path the
  * provider does not own itself (the canvas, the API, the WebSockets, /authorize).
  */
-export function oauthProvider(origin: string, app: ExportedHandler<Env>) {
+export function oauthProvider(origin: string, app: ExportedHandler<Env>, handleMcp: HandleMcp) {
   const cached = providers.get(origin);
 
   if (cached) {
     return cached;
   }
 
-  const provider = new OAuthProvider<Env>(providerOptions(origin, app));
+  const provider = new OAuthProvider<Env>(
+    providerOptions(origin, app, createMcpApiHandler(handleMcp)),
+  );
+
   providers.set(origin, provider);
 
   return provider;
@@ -76,10 +81,11 @@ export function oauthProvider(origin: string, app: ExportedHandler<Env>) {
 function providerOptions(
   origin: string,
   defaultHandler: ExportedHandler<Env>,
+  apiHandler: McpApiHandler = helperHandler,
 ): OAuthProviderOptions<Env> {
   return {
     apiRoute: MCP_ROUTE,
-    apiHandler: mcpApiHandler,
+    apiHandler,
     defaultHandler,
     authorizeEndpoint: AUTHORIZE_ENDPOINT,
     tokenEndpoint: TOKEN_ENDPOINT,
@@ -102,21 +108,21 @@ function providerOptions(
  * The MCP endpoint. The SDK bundle and its schemas stay unloaded until a token has
  * actually been presented, as they did behind the plain Hono route.
  */
-const mcpApiHandler: McpApiHandler = {
-  async fetch(request, env, ctx) {
-    const context = oauthContextSchema.parse(ctx);
+function createMcpApiHandler(handleMcp: HandleMcp): McpApiHandler {
+  return {
+    fetch(request, env, ctx) {
+      const context = oauthContextSchema.parse(ctx);
 
-    if (!context.auth.scope.includes("mcp:read")) {
-      return insufficientScope(context.auth, ["mcp:read"]);
-    }
+      if (!context.auth.scope.includes("mcp:read")) {
+        return insufficientScope(context.auth, ["mcp:read"]);
+      }
 
-    const { handleMcp } = await import("./mcp.ts");
-
-    // The provider puts `auth` on the context at runtime; its own
-    // ExportedHandler type does not declare it.
-    return handleMcp(request, env, toMcpPrincipal(context));
-  },
-};
+      // The provider puts `auth` on the context at runtime; its own
+      // ExportedHandler type does not declare it.
+      return handleMcp(request, env, toMcpPrincipal(context));
+    },
+  };
+}
 
 /** Whether this deployment can actually sign a user in. */
 export function oauthConfigured(env: Env): boolean {
@@ -133,7 +139,7 @@ export async function oauthRoutes(request: Request, env: Env): Promise<Response>
 
   // The provider object is only a vehicle for the helpers, so a throwaway one
   // is enough: nothing here dispatches through it.
-  const oauth = getOAuthApi(providerOptions(origin, app), env);
+  const oauth = getOAuthApi(providerOptions(origin, helperHandler), env);
   const { pathname } = new URL(request.url);
 
   try {
@@ -167,8 +173,8 @@ export async function oauthRoutes(request: Request, env: Env): Promise<Response>
   }
 }
 
-/** Placeholder for the helpers, which only need a valid default handler to exist. */
-const app: ExportedHandler<Env> = { fetch: () => new Response(null, { status: 404 }) };
+/** The provider requires valid handlers even when only its helpers are used. */
+const helperHandler: McpApiHandler = { fetch: () => new Response(null, { status: 404 }) };
 
 /** GET /authorize: parse the client's request, then ask the user. */
 async function startAuthorization(
@@ -368,7 +374,7 @@ export async function eventAuthorizationActive(
   authorizationId: string,
   resource: string,
 ): Promise<boolean> {
-  const oauth = getOAuthApi(providerOptions(new URL(resource).origin, app), env);
+  const oauth = getOAuthApi(providerOptions(new URL(resource).origin, helperHandler), env);
   let cursor: string | undefined;
 
   do {
