@@ -13,6 +13,7 @@ import {
 } from "./browser-auth.ts";
 import { readBounded, MAX_JSON_BYTES, takeBudget } from "./request-limits.ts";
 import { AUTHORIZE_ENDPOINT, CALLBACK_PATH, isOAuthPath } from "./oauth-paths.ts";
+import type { McpPrincipal } from "./principal.ts";
 import {
   createBody,
   paginationQuery,
@@ -231,6 +232,12 @@ app.all(AUTHORIZE_ENDPOINT, interactive);
 
 app.all(CALLBACK_PATH, interactive);
 
+async function dispatchMcp(request: Request, env: Env, principal: McpPrincipal) {
+  const { handleMcp } = await import("./mcp.ts");
+
+  return handleMcp(request, env, principal);
+}
+
 // The OAuth provider fronts /mcp and owns its own discovery, token, registration,
 // authorize and callback endpoints. Canvas traffic never touches it: the path
 // check runs first so the provider is only loaded for requests that need it.
@@ -263,7 +270,7 @@ const worker = {
 
     const { oauthProvider } = await import("./oauth.ts");
 
-    return oauthProvider(new URL(request.url).origin, app).fetch(request, env, ctx);
+    return oauthProvider(new URL(request.url).origin, app, dispatchMcp).fetch(request, env, ctx);
   },
 };
 
