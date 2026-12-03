@@ -81,6 +81,11 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    container:
+      # Match the playwright-core version in pnpm-lock.yaml. The image supplies
+      # its browser and Linux libraries without contacting Ubuntu mirrors per run.
+      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
+      options: --ipc=host
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -90,10 +95,10 @@ jobs:
           runtime: node@26
           install: false
       - run: pnpm install --frozen-lockfile --strict-peer-dependencies
-      - run: pnpm exec e2e-web install chromium --with-deps
       - name: Prove lost-frame regression on the original editor
         shell: bash
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git show 2519a0fd931114ee408cd04c43303a0643ff046d:src/app/canvas.tsx > src/app/canvas.tsx
           pnpm build
           if pnpm exec e2e run e2e/reconnect.e2e.ts --output .e2e/baseline; then
