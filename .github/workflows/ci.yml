@@ -98,6 +98,7 @@ jobs:
       - name: Prove lost-frame regression on the original editor
         shell: bash
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git show 2519a0fd931114ee408cd04c43303a0643ff046d:src/app/canvas.tsx > src/app/canvas.tsx
           pnpm build
           if pnpm exec e2e run e2e/reconnect.e2e.ts --output .e2e/baseline; then
