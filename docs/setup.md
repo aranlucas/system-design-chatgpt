@@ -86,15 +86,30 @@ themselves. See [access boundaries](design.md#access-and-privacy) for scopes and
 ## Local checks
 
 ```sh
-pnpm check     # TypeScript, Oxlint, Oxfmt
-pnpm test      # Vitest
-pnpm build     # both self-contained views and the application/Worker
-pnpm format    # apply Oxfmt
+pnpm install --frozen-lockfile --strict-peer-dependencies
+pnpm ci:check # TypeScript, Oxlint, Oxfmt, Vitest, and the production build
+pnpm format   # Apply Oxfmt
 ```
 
-CI performs a frozen install with strict peer dependencies, then typechecks, linting,
-formatting, tests and a build. For bundle diagnosis, build the views first, then run
-`pnpm exec vite build --sourcemap`; run a normal build afterward to remove source maps.
+The pre-push hook and the `ci` job run `pnpm ci:check`. Each check reports its
+result even if another check fails.
+
+Run the current browser suite against the production build:
+
+```sh
+pnpm exec e2e-web install chromium --with-deps # Linux prerequisites and browser
+pnpm build
+pnpm exec e2e run
+```
+
+On macOS, install Chromium with `pnpm exec e2e-web install chromium`.
+Run the two historical proof steps from [CI](../.github/workflows/ci.yml) in
+separate disposable clones with full Git history. Each proof temporarily replaces
+source files. The browser proof restores the editor and the remaining browser
+steps rebuild and run the full suite. Browser reports are written under `.e2e/`.
+
+For bundle diagnosis, build the views first, then run `pnpm exec vite build --sourcemap`.
+Run a normal build afterward to remove source maps.
 
 ## MCP events
 

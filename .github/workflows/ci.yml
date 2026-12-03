@@ -35,18 +35,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --strict-peer-dependencies
 
-      - parallel:
-          - name: Typecheck
-            run: pnpm typecheck
-
-          - name: Lint
-            run: pnpm lint && pnpm format:check
-
-          - name: Test
-            run: pnpm test
-
-          - name: Build
-            run: pnpm build
+      - name: Typecheck, lint, format, test, and build
+        run: pnpm ci:check
 
   regression-reproduction:
     runs-on: ubuntu-latest
