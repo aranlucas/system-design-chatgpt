@@ -17,12 +17,12 @@ test("reconnect resends a local element missing from the server receipt", async 
         setTimeout(() => {
           this.readyState = 1;
           this.dispatchEvent(new Event('open'));
-          this.init();
+          if (!window.__updates.length) this.init();
         }, 0);
       }
-      init() {
+      init(elements = []) {
         this.dispatchEvent(new MessageEvent('message', {
-          data: JSON.stringify({ type: 'init', elements: [], name: 'Reconnect board' })
+          data: JSON.stringify({ type: 'init', elements, name: 'Reconnect board' })
         }));
       }
       send(data) {
@@ -58,4 +58,32 @@ test("reconnect resends a local element missing from the server receipt", async 
   expect(await browser.evaluate("window.__updates[1].elements.map(element => element.id)")).toEqual(
     ["lost-element"],
   );
+
+  // The second frame reached storage. Hold back its snapshot on the next
+  // connection while the user moves the same rectangle.
+  await browser.evaluate(`() => {
+    window.__socket.close();
+    window.__socket.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+  }`);
+  await expect.poll(() => browser.evaluate("window.__socket.readyState")).toBe(1);
+  await browser.evaluate(`async () => {
+    const stored = window.__updates[1].elements;
+    window.excalidrawAPI.updateScene({ elements: [{
+      ...stored[0], x: 250, version: 2, versionNonce: 2
+    }] });
+    // Leave time for a normal edit batch before the delayed receipt.
+    await new Promise(resolve => setTimeout(resolve, 250));
+    window.__beforeInit = window.__updates.length;
+    window.__socket.init(stored);
+  }`);
+  await expect
+    .poll(() => browser.evaluate("window.__updates.length > window.__beforeInit"))
+    .toBe(true);
+  expect(await browser.evaluate("window.__updates.length")).toBe(3);
+  expect(await browser.evaluate("window.__updates[2].elements.map(e => [e.id, e.x])")).toEqual([
+    ["lost-element", 250],
+  ]);
+  expect(await browser.evaluate("window.excalidrawAPI.getSceneElements().map(e => e.x)")).toEqual([
+    250,
+  ]);
 });
