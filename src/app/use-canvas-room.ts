@@ -58,6 +58,7 @@ export function useCanvasRoom(id: string, k: string) {
     }
   }, [loaded, name]);
   const synced = useRef(new Map<string, number>()); // element id → last version exchanged with the room
+  const receivedInit = useRef(false);
   const pendingSend = useRef<number | null>(null);
   const lastPresence = useRef("");
   const lastPointer = useRef(0);
@@ -149,6 +150,9 @@ export function useCanvasRoom(id: string, k: string) {
     maxEnqueuedMessages: 0,
     shouldReconnectOnClose: (event) => event.code !== 1008, // 1008: diagram deleted
     onOpen: () => {
+      // Sending before init would replay the same edit when init resets synced.
+      receivedInit.current = false;
+
       if (offline.current) {
         api?.setToast(null);
       }
@@ -204,7 +208,8 @@ export function useCanvasRoom(id: string, k: string) {
         }
 
         setLoaded(true);
-        // Push anything drawn while offline.
+        receivedInit.current = true;
+        // Push anything drawn while offline or waiting for init.
         scheduleSend();
       } else if (msg.type === "rename") {
         setName(msg.name);
@@ -299,7 +304,7 @@ export function useCanvasRoom(id: string, k: string) {
     pendingSend.current = null;
     const a = apiRef.current;
 
-    if (!a || ws.current?.readyState !== WebSocket.OPEN) {
+    if (!a || !receivedInit.current || ws.current?.readyState !== WebSocket.OPEN) {
       return;
     }
 
