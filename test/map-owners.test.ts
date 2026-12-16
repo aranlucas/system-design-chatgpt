@@ -39,3 +39,21 @@ it.each([
   expect(result.status).toBe(1);
   expect(result.stdout).toBe("");
 });
+
+it("reports exactly which source is missing and flags an existing destination", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(
+    "CREATE TABLE diagram_owners(user_id TEXT); INSERT INTO diagram_owners VALUES ('github%3A1'),('taken')",
+  );
+  const preview = run('[["github%3A1","taken"],["github%3A2","unused"]]');
+  expect(db.prepare(preview.stdout).all()).toEqual([
+    { source: "github%3A1", destination: "taken", affected: 1, status: "destination occupied" },
+    { source: "github%3A2", destination: "unused", affected: 0, status: "missing source" },
+  ]);
+});
+
+it.each([[], ["--sql"]])("refuses two sources with the same destination", (...args) => {
+  const result = run('[["github%3A1","a"],["github%3A2","a"]]', ...args);
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe("");
+});

@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="referrer" content="no-referrer" />
+<title>Opening editor</title>
+<p>Opening editor…</p>
+<script type="module">
+  const params = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(null, "", location.pathname);
+  const id = params.get("id");
+  const host = params.get("host_origin");
+  try {
+    if (
+      !id ||
+      !/^[A-Za-z0-9_-]{8,64}$/.test(id) ||
+      new URL(host).origin !== host ||
+      window === parent
+    ) {
+      throw new Error("Invalid editor request");
+    }
+    const response = await fetch("/api/embed/" + id, {
+      method: "POST",
+      body: params.get("ticket"),
+    });
+    if (response.status !== 204) {
+      throw new Error("Invalid ticket");
+    }
+    location.replace("/d/" + id + "?host_origin=" + encodeURIComponent(host));
+  } catch {
+    document.querySelector("p").textContent = "Reopen this diagram from your ChatGPT library.";
+  }
+</script>

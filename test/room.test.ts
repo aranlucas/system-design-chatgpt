@@ -1,3 +1,4 @@
+import { session, authDatabase } from "@test/helpers/auth.ts";
 import { z } from "zod";
 import { elementAttribute } from "@/shared/element-attributes.ts";
 import { requiredTestValue } from "@test/helpers/required-test-value.ts";
@@ -568,28 +569,21 @@ describe("canvas update budget", () => {
     expect(tabs.some(({ close }) => close.mock.calls.some(([code]) => code === 1013))).toBe(true);
   });
 
-  it("applies canvas edits while D1 is unavailable", async () => {
+  it("closes the socket when D1 cannot verify the session", async () => {
     const { env } = makeEnv();
     env.DB = strictFake<D1Database>({
       prepare: () => {
         throw new Error("D1 unavailable");
       },
     });
-    // Event delivery runs off the editing path and reports its own D1 failure.
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { ctx, tab, send, versionOf } = await drawingRoom(env);
+    const { tab, send, versionOf } = await drawingRoom(env);
     const sender = tab();
     const observer = tab();
 
     await send(sender.ws, stroke("offline-d1", 1));
-    await ctx.drain();
-
-    expect(sender.close).not.toHaveBeenCalled();
-    expect(await versionOf("offline-d1")).toBe(1);
-    expect(observer.ws.sent.map((raw) => serverMessageSchema.parse(JSON.parse(raw)))).toEqual([
-      { type: "update", elements: [stroke("offline-d1", 1)], origin: "human" },
-    ]);
-    logged.mockRestore();
+    expect(sender.close).toHaveBeenCalledWith(1008, expect.any(String));
+    expect(await versionOf("offline-d1")).toBeUndefined();
+    expect(observer.ws.sent).toEqual([]);
   });
 });
 
@@ -603,8 +597,18 @@ describe("presence and tab RPC", () => {
     const a = makeWs();
     const b = makeWs();
 
-    a.serializeAttachment({ ownerAuthenticated: true, sid: "a", selection: [], focusedAt: 0 });
-    b.serializeAttachment({ ownerAuthenticated: true, sid: "b", selection: [], focusedAt: 0 });
+    a.serializeAttachment({
+      access: { kind: "browser", id: "unit-session", sub: "subject1" },
+      sid: "a",
+      selection: [],
+      focusedAt: 0,
+    });
+    b.serializeAttachment({
+      access: { kind: "browser", id: "unit-session", sub: "subject1" },
+      sid: "b",
+      selection: [],
+      focusedAt: 0,
+    });
     addWs(a);
     addWs(b);
 
@@ -659,11 +663,20 @@ describe("presence and tab RPC", () => {
     const before = await room.getRaw();
     const passive = makeWs();
     const active = makeWs();
-    passive.serializeAttachment({ ownerAuthenticated: true, selection: [], focusedAt: 1 });
-    active.serializeAttachment({ ownerAuthenticated: true, selection: [], focusedAt: 2 });
+    passive.serializeAttachment({
+      access: { kind: "browser", id: "unit-session", sub: "subject1" },
+      selection: [],
+      focusedAt: 1,
+    });
+    active.serializeAttachment({
+      access: { kind: "browser", id: "unit-session", sub: "subject1" },
+      selection: [],
+      focusedAt: 2,
+    });
     addWs(passive);
     addWs(active);
     const result = room.focusView(["Database"], "point");
+    await vi.waitFor(() => expect(active.sent).toHaveLength(1));
 
     const message = z
       .object({
@@ -819,3 +832,44 @@ describe("tombstone collection", () => {
     expect(ctx.sql.elements.has("old")).toBe(false);
   });
 });
+
+it.each(["logout", "expiry", "transfer"])(
+  "revokes both incoming edits and outgoing updates after %s",
+  async (reason) => {
+    const { env } = makeEnv();
+    session(env, "subject1");
+    const auth = authDatabase(env);
+    const id = z.string().parse(auth.prepare("SELECT id FROM session").get()?.id);
+    const { ctx, addWs } = makeRoomCtx();
+    const room = new DiagramRoom(ctx, env);
+    await room.init("private1", "Private");
+    auth.exec("INSERT INTO diagram_owners VALUES ('private1','subject1')");
+    const socket = makeWs();
+    const close = vi.fn();
+    socket.close = close;
+    socket.serializeAttachment({
+      ...socket.deserializeAttachment(),
+      access: { kind: "browser", sub: "subject1", id },
+    });
+    addWs(socket);
+    await room.rename("Before");
+    expect(socket.sent).toHaveLength(1);
+
+    if (reason === "transfer") {
+      auth.exec("UPDATE diagram_owners SET user_id='subject2'");
+    } else if (reason === "expiry") {
+      auth.exec("UPDATE session SET expiresAt='2000-01-01T00:00:00.000Z'");
+    } else {
+      auth.exec("DELETE FROM session");
+    }
+
+    await room.rename("After");
+    expect(socket.sent).toHaveLength(1);
+    expect(close).toHaveBeenCalledWith(1008, expect.any(String));
+    await room.webSocketMessage(
+      socket,
+      JSON.stringify({ type: "update", elements: [rect("blocked", 0, 0)] }),
+    );
+    expect(await room.getRaw()).toEqual([]);
+  },
+);

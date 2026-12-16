@@ -442,6 +442,10 @@ export class FakeD1 {
       return { count };
     }
 
+    if (sql.includes("FROM session s JOIN account")) {
+      return p[0] === "unit-session" && p[1] === "subject1" ? { count: 1 } : null;
+    }
+
     if (sql.includes("FROM diagram_owners")) {
       const user_id = this.owners.get(z.string().parse(p[0]));
 

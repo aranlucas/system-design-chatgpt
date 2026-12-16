@@ -1,3 +1,4 @@
+import { editorTicket } from "./editor-access.ts";
 import { workspaceLibrarySchema } from "../shared/workspace-library.ts";
 import { storedElementsSchema } from "../shared/schemas.ts";
 
@@ -444,6 +445,26 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
     };
   }
 
+  server.registerTool(
+    "editor_ticket",
+    {
+      description: "Start an owner-only editor session for this diagram.",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      scopeChallenge: requireScopes("mcp:read", "mcp:write"),
+      inputSchema: z.object({ diagram: diagramArg }),
+      _meta: {
+        ui: { visibility: ["app"] },
+        "openai/visibility": "private",
+        "openai/widgetAccessible": true,
+      },
+    },
+    async ({ diagram }: DiagramArgs) => {
+      const selected = await pick(diagram);
+      const ticket = await editorTicket(env, selected.id, principal);
+
+      return { content: [], _meta: { ticket } };
+    },
+  );
   server.registerTool(
     "open_canvas",
     {

@@ -21,10 +21,12 @@ export function authDatabase(env: Env) {
   env.BETTER_AUTH_SECRET = secret;
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync("migrations/0001-auth.sql", "utf8"));
+  db.exec(readFileSync("migrations/0002-editor.sql", "utf8"));
+  db.exec("CREATE TABLE diagram_owners(diagram_id TEXT PRIMARY KEY,user_id TEXT)");
   const app = env.DB;
 
   function prepare(sql: string, params: unknown[] = []): D1PreparedStatement {
-    if (!/\b(user|account|session|verification)\b/i.test(sql)) {
+    if (!/\b(user|account|session|verification|editor_sessions)\b/i.test(sql)) {
       return app.prepare(sql);
     }
 
@@ -36,6 +38,16 @@ export function authDatabase(env: Env) {
 
     return strictFake<D1PreparedStatement>({
       bind: (...values) => prepare(sql, values),
+      run: <T>() =>
+        promiseResult(() => {
+          rows();
+
+          return {
+            success: true,
+            results: [],
+            meta: strictFake<D1Response["meta"]>({ changes: 1 }),
+          } satisfies D1Result<T>;
+        }),
       first: <T>(column?: string) =>
         promiseResult(() => {
           const row = rows()[0];

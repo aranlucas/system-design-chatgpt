@@ -1,3 +1,4 @@
+import type { EditorAccess } from "@/worker/editor-access.ts";
 import { promiseResult } from "@/shared/promise-result.ts";
 import { FakeKV } from "@test/helpers/fake-kv.ts";
 import { FakeD1 } from "@test/helpers/fake-d1.ts";
@@ -98,7 +99,7 @@ export function makeRoomCtx() {
 }
 
 interface FakeAttachment {
-  ownerAuthenticated?: boolean;
+  access?: EditorAccess;
   sid?: string;
   username?: string;
   selection: string[];
@@ -114,7 +115,12 @@ interface InspectableSocket extends WebSocket {
 
 /** A typed fake tab socket; unimplemented platform members throw through strictFake. */
 export function makeWs(): InspectableSocket {
-  let attachment: FakeAttachment = { ownerAuthenticated: true, selection: [], focusedAt: 0 };
+  let attachment: FakeAttachment = {
+    access: { kind: "browser", id: "unit-session", sub: "subject1" },
+    selection: [],
+    focusedAt: 0,
+  };
+
   const sent: string[] = [];
 
   return strictFake<InspectableSocket>({

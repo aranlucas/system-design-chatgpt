@@ -1,3 +1,4 @@
+import { activeSocket, editorIdentity, type EditorAccess } from "./editor-access.ts";
 import { promiseResult } from "../shared/promise-result.ts";
 import { safeParse, type $ZodType } from "zod/v4/core";
 import {
@@ -52,7 +53,7 @@ type MetaRow = { k: string; v: string };
 type FocusResult = { mode: string; visible: boolean; elementIds: string[] };
 
 interface TabState {
-  ownerAuthenticated: true;
+  access: EditorAccess;
   /** Stable per-socket id, used as the Excalidraw collaborator id. */
   sid: string;
   username?: string;
@@ -257,17 +258,32 @@ export class DiagramRoom extends DurableObject<Env> {
 
   // Hibernating sockets from before the owner-only cutover lack this marker.
   private ownerSockets() {
-    return this.ctx.getWebSockets().filter((ws) => tabState(ws)?.ownerAuthenticated === true);
+    return this.ctx.getWebSockets().filter((ws) => Boolean(tabState(ws)?.access));
   }
 
-  private broadcast(msg: ServerMessage, except?: WebSocket) {
+  private async authorized(ws: WebSocket) {
+    const access = tabState(ws)?.access;
+
+    if (access && (await activeSocket(this.env, this.diagramId, access).catch(() => false))) {
+      return true;
+    }
+
+    ws.close(1008, "Sign in again");
+
+    return false;
+  }
+
+  private async activeSockets(except?: WebSocket) {
+    const sockets = this.ctx.getWebSockets().filter((socket) => socket !== except);
+    const valid = await Promise.all(sockets.map((ws) => this.authorized(ws)));
+
+    return sockets.filter((_, index) => valid[index]);
+  }
+
+  private async broadcast(msg: ServerMessage, except?: WebSocket) {
     const data = JSON.stringify(msg);
 
-    for (const ws of this.ownerSockets()) {
-      if (ws === except) {
-        continue;
-      }
-
+    for (const ws of await this.activeSockets(except)) {
       try {
         ws.send(data);
       } catch {
@@ -276,7 +292,7 @@ export class DiagramRoom extends DurableObject<Env> {
     }
   }
 
-  private commit(scene: Scene, origin: "agent" | "system") {
+  private async commit(scene: Scene, origin: "agent" | "system") {
     if (this.deleted) {
       throw new Error("Diagram deleted.");
     }
@@ -292,7 +308,7 @@ export class DiagramRoom extends DurableObject<Env> {
     }
 
     this.persist(changed);
-    this.broadcast({ type: "update", elements: changed, origin });
+    await this.broadcast({ type: "update", elements: changed, origin });
     this.emit("diagram.changed", {
       diagram_id: this.diagramId,
       origin,
@@ -332,7 +348,7 @@ export class DiagramRoom extends DurableObject<Env> {
       this.setMeta("deleted", "true");
       this.deleted = true;
 
-      for (const ws of this.ownerSockets()) {
+      for (const ws of this.ctx.getWebSockets()) {
         try {
           ws.close(1008, "Diagram deleted");
         } catch {
@@ -368,10 +384,10 @@ export class DiagramRoom extends DurableObject<Env> {
   }
 
   rename(name: string) {
-    return promiseResult(() => {
+    return promiseResult(async () => {
       this.name = name;
       this.setMeta("name", name);
-      this.broadcast({ type: "rename", name });
+      await this.broadcast({ type: "rename", name });
       this.emit("diagram.renamed", { diagram_id: this.diagramId, name });
     });
   }
@@ -386,7 +402,7 @@ export class DiagramRoom extends DurableObject<Env> {
   // ---------- WebSocket (tabs) ----------
 
   fetch(request: Request): Promise<Response> {
-    return promiseResult(() => {
+    return promiseResult(async () => {
       if (this.deleted) {
         return new Response("Diagram deleted", { status: 410 });
       }
@@ -395,18 +411,25 @@ export class DiagramRoom extends DurableObject<Env> {
         return new Response("expected websocket", { status: 426 });
       }
 
+      const others = await this.activeSockets();
+      const access = await editorIdentity(request, this.env, this.diagramId);
+
+      if (!access || !(await activeSocket(this.env, this.diagramId, access))) {
+        return new Response("Sign in again", { status: 403 });
+      }
+
       // Before this tab joins, so its init never carries expired tombstones.
       this.collectTombstones();
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server);
       server.serializeAttachment({
-        ownerAuthenticated: true,
+        access,
         sid: crypto.randomUUID(),
         selection: [],
         focusedAt: 0,
       } satisfies TabState);
-      const others = this.ownerSockets().filter((ws) => ws !== server);
+
       server.send(
         JSON.stringify({
           type: "init",
@@ -420,7 +443,7 @@ export class DiagramRoom extends DurableObject<Env> {
         server.send(JSON.stringify(collaborator(tab)));
       }
 
-      this.broadcast({ type: "peers", count: this.ownerSockets().length });
+      await this.broadcast({ type: "peers", count: this.ownerSockets().length });
 
       return new Response(null, { status: 101, webSocket: client });
     });
@@ -442,14 +465,12 @@ export class DiagramRoom extends DurableObject<Env> {
     return promiseResult(() => this.handleSocketMessage(ws, raw));
   }
 
-  private handleSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
+  private async handleSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     if (this.deleted) {
       return;
     }
 
-    if (!tabState(ws)?.ownerAuthenticated) {
-      ws.close(1008, "Sign in again");
-
+    if (!(await this.authorized(ws))) {
       return;
     }
 
@@ -519,7 +540,7 @@ export class DiagramRoom extends DurableObject<Env> {
 
         if (accepted.length) {
           this.persist(accepted);
-          this.broadcast({ type: "update", elements: accepted, origin: "human" }, ws);
+          await this.broadcast({ type: "update", elements: accepted, origin: "human" }, ws);
           this.emit("diagram.changed", {
             diagram_id: this.diagramId,
             origin: "human",
@@ -535,7 +556,7 @@ export class DiagramRoom extends DurableObject<Env> {
         const focusedAt = msg.focused ? Date.now() : prev.focusedAt;
 
         const next: TabState = {
-          ownerAuthenticated: true,
+          access: prev.access,
           sid: prev.sid,
           username: msg.username === "" ? undefined : msg.username?.slice(0, 40),
           selection: msg.selection,
@@ -544,7 +565,7 @@ export class DiagramRoom extends DurableObject<Env> {
         };
 
         ws.serializeAttachment(next);
-        this.broadcast(collaborator(next), ws);
+        await this.broadcast(collaborator(next), ws);
 
         if (msg.focused && focusedAt - this.lastFocusAt > 1000) {
           this.lastFocusAt = focusedAt;
@@ -556,7 +577,7 @@ export class DiagramRoom extends DurableObject<Env> {
 
       case "pointer": {
         const { sid } = tabState(ws);
-        this.broadcast(
+        await this.broadcast(
           { type: "collaborator", id: sid, pointer: msg.pointer, button: msg.button },
           ws,
         );
@@ -584,21 +605,21 @@ export class DiagramRoom extends DurableObject<Env> {
   }
 
   webSocketClose(ws: WebSocket) {
-    return promiseResult(() => {
+    return promiseResult(async () => {
       ws.close();
       const { sid } = tabState(ws);
-      this.broadcast({ type: "collaborator_left", id: sid }, ws);
+      await this.broadcast({ type: "collaborator_left", id: sid }, ws);
       // workerd may or may not still list the closing socket here; exclude it either way.
       const count = this.ownerSockets().filter((other) => other !== ws).length;
-      this.broadcast({ type: "peers", count }, ws);
+      await this.broadcast({ type: "peers", count }, ws);
     });
   }
 
   /** Most recently focused open tab — the "human's" tab. */
-  private primaryTab(): Tab | null {
+  private async primaryTab(): Promise<Tab | null> {
     let best: Tab | null = null;
 
-    for (const ws of this.ownerSockets()) {
+    for (const ws of await this.activeSockets()) {
       const state = tabState(ws);
 
       if (!best || state.focusedAt > best.state.focusedAt) {
@@ -615,7 +636,7 @@ export class DiagramRoom extends DurableObject<Env> {
     schema: $ZodType<T>,
   ): Promise<T> {
     // Tabs auto-reconnect after a blip (~1.5s); give them a moment before giving up.
-    let tab = this.primaryTab();
+    let tab = await this.primaryTab();
 
     for (let i = 0; !tab && i < 12; i++) {
       // Sequential by design: poll until a tab reconnects.
@@ -623,7 +644,8 @@ export class DiagramRoom extends DurableObject<Env> {
       await new Promise<void>((resolve) => {
         setTimeout(resolve, 250);
       });
-      tab = this.primaryTab();
+      // oxlint-disable-next-line no-await-in-loop -- Verify each newly connected tab before sending the RPC.
+      tab = await this.primaryTab();
     }
 
     if (!tab) {
@@ -675,8 +697,8 @@ export class DiagramRoom extends DurableObject<Env> {
   }
 
   getGraph() {
-    return promiseResult(() => {
-      const tab = this.primaryTab();
+    return promiseResult(async () => {
+      const tab = await this.primaryTab();
       const scene = new Scene(this.els.values());
 
       return { diagram: this.name, ...graphView(scene, new Set(tab?.state.selection ?? [])) };
@@ -690,8 +712,8 @@ export class DiagramRoom extends DurableObject<Env> {
   }
 
   getSelection() {
-    return promiseResult(() => {
-      const tab = this.primaryTab();
+    return promiseResult(async () => {
+      const tab = await this.primaryTab();
 
       if (!tab) {
         return { tabOpen: false, selection: [] };
@@ -725,7 +747,7 @@ export class DiagramRoom extends DurableObject<Env> {
     const scene = new Scene(this.els.values());
     const results = scene.apply(ops, author);
     const tidied = scene.tidy(scene.touchedFrames());
-    const changed = this.commit(scene, author === "agent" ? "agent" : "system");
+    const changed = await this.commit(scene, author === "agent" ? "agent" : "system");
 
     return { snapshotId: snap?.id, changed, results, tidied };
   }
@@ -753,7 +775,7 @@ export class DiagramRoom extends DurableObject<Env> {
     const snap = await this.snapshot("before tidy", "auto");
     // Edits can land while the snapshot is written; only then tidy again from the current state.
     const { scene, stats } = this.edits === edits ? first : run();
-    const changed = this.commit(scene, origin);
+    const changed = await this.commit(scene, origin);
 
     return { snapshotId: snap.id, changed, ...stats };
   }
@@ -762,7 +784,7 @@ export class DiagramRoom extends DurableObject<Env> {
     const snap = await this.snapshot("before layout", "auto");
     const scene = new Scene(this.els.values());
     const moved = scene.layout(direction, frame);
-    this.commit(scene, "agent");
+    await this.commit(scene, "agent");
 
     return { snapshotId: snap.id, moved };
   }
@@ -782,7 +804,7 @@ export class DiagramRoom extends DurableObject<Env> {
     const snap = await this.snapshot("before mermaid import", "auto");
     const scene = new Scene(this.els.values());
     const added = scene.addForeign(elements, "agent");
-    this.commit(scene, "agent");
+    await this.commit(scene, "agent");
 
     return { snapshotId: snap.id, added };
   }
@@ -879,7 +901,7 @@ export class DiagramRoom extends DurableObject<Env> {
     const safety = await this.snapshot("before restore", "auto");
     const scene = new Scene(this.els.values());
     scene.restoreTo(target);
-    this.commit(scene, "system");
+    await this.commit(scene, "system");
 
     return { restored: snapshotId, undoSnapshotId: safety.id };
   }
@@ -897,10 +919,10 @@ export class DiagramRoom extends DurableObject<Env> {
 
   /** Seed a brand-new diagram from elements (saved template) — no snapshot needed. */
   seed(elements: El[]) {
-    return promiseResult(() => {
+    return promiseResult(async () => {
       const scene = new Scene(this.els.values());
       scene.addForeign(elements, "template");
-      this.commit(scene, "system");
+      await this.commit(scene, "system");
     });
   }
 }

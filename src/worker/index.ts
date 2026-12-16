@@ -1,3 +1,4 @@
+import { editorIdentity, redeemTicket } from "./editor-access.ts";
 import { z } from "zod";
 import { requiredValue } from "../shared/required-value.ts";
 import { zValidator } from "@hono/zod-validator";
@@ -81,7 +82,7 @@ app.get("/api/auth/login", (c) => {
 app.get("/d/:id{[A-Za-z0-9_-]{8,64}}", async (c) => {
   const id = c.req.param("id");
   const path = "/d/" + id;
-  const user = await browserUser(c.req.raw, c.env);
+  const user = (await editorIdentity(c.req.raw, c.env, id))?.sub;
   c.header("Cache-Control", "private, no-store");
   c.header("Referrer-Policy", "no-referrer");
 
@@ -130,6 +131,16 @@ app.use("/api/*", async (c, next) => {
   await next();
 });
 
+app.post("/api/embed/:id{[A-Za-z0-9_-]{8,64}}", async (c) => {
+  const ticket = await c.req.text();
+
+  if (!z.uuid().safeParse(ticket).success) {
+    return c.body(null, 403);
+  }
+
+  return redeemTicket(c.env, c.req.param("id"), ticket, new URL(c.req.url).origin);
+});
+
 app.get("/api/diagrams", zValidator("query", paginationQuery), async (c) => {
   const { limit, cursor } = c.req.valid("query");
   const userId = await requireBrowserUser(c.req.raw, c.env);
@@ -158,7 +169,11 @@ app.delete("/api/diagrams/:id{[A-Za-z0-9_-]+}", async (c) => {
 // Both route groups require the signed-in owner, including requests to unknown subpaths.
 const authorizeDiagram: MiddlewareHandler<WorkerEnv> = async (c, next) => {
   const id = requiredValue(c.req.param("id"), 'c.req.param("id")');
-  const user = await requireBrowserUser(c.req.raw, c.env);
+  const user = (await editorIdentity(c.req.raw, c.env, id))?.sub;
+
+  if (!user) {
+    throw new HTTPException(401, { message: "Sign in to access this diagram." });
+  }
 
   if (c.req.header("Upgrade")?.toLowerCase() === "websocket") {
     requireSameOrigin(c.req.raw);

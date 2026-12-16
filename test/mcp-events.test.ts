@@ -1,3 +1,14 @@
+import { authDatabase } from "@test/helpers/auth.ts";
+import worker from "@/worker/index.ts";
+import {
+  testCtx,
+  makeEnv,
+  makeRoom,
+  makeRoomCtx,
+  makeWs,
+  testPrincipal,
+  type TestEnv,
+} from "@test/helpers/fakes.ts";
 import { promiseResult } from "@/shared/promise-result.ts";
 import { requiredTestValue } from "@test/helpers/required-test-value.ts";
 import { strictFake } from "@test/helpers/strict-fake.ts";
@@ -23,14 +34,6 @@ import { handleMcp } from "@/worker/mcp.ts";
 import { DiagramRoom } from "@/worker/room.ts";
 import { createDiagram, listDiagrams, diagramUrl } from "@/worker/store.ts";
 import { VIEW_URI, WORKSPACE_URI } from "@/worker/view.ts";
-import {
-  makeEnv,
-  makeRoom,
-  makeRoomCtx,
-  makeWs,
-  testPrincipal,
-  type TestEnv,
-} from "@test/helpers/fakes.ts";
 
 const PROTOCOL_VERSION = "2026-07-28";
 
@@ -208,7 +211,11 @@ afterEach(() => {
 });
 
 /** Send one JSON-RPC request on the 2026-07-28 era and return its result or error. */
-async function rpc(method: string, params: Record<string, JsonInput>, principal = testPrincipal()) {
+function rpcResponse(
+  method: string,
+  params: Record<string, JsonInput>,
+  principal = testPrincipal(),
+) {
   const target =
     method === "resources/read" ? params.uri : method === "tools/call" ? params.name : undefined;
 
@@ -225,7 +232,7 @@ async function rpc(method: string, params: Record<string, JsonInput>, principal 
     headers.set("mcp-name", targetName.data);
   }
 
-  const response = await handleMcp(
+  return handleMcp(
     new Request("https://design.example/mcp", {
       method: "POST",
       headers,
@@ -246,7 +253,10 @@ async function rpc(method: string, params: Record<string, JsonInput>, principal 
     env.env,
     principal,
   );
+}
 
+async function rpc(...args: Parameters<typeof rpcResponse>) {
+  const response = await rpcResponse(...args);
   const text = await response.text();
 
   // The handler answers over SSE, so the payload is in a data: frame.
@@ -455,7 +465,7 @@ describe("public MCP tool metadata", () => {
     const reply = await rpcTools("tools/list", {});
     expect(reply.error).toBeUndefined();
     const tools = requiredTestValue(reply.result).tools;
-    expect(tools).toHaveLength(18);
+    expect(tools).toHaveLength(19);
 
     for (const tool of tools) {
       expect(tool.annotations?.readOnlyHint).toBeTypeOf("boolean");
@@ -1067,4 +1077,69 @@ describe("webhook delivery lifecycle", () => {
     await ctx.drain();
     expect(receiver.fetch).toHaveBeenCalledTimes(2); // challenge + one delivery attempt
   });
+});
+
+it("exchanges a private single-use ticket for only the selected diagram and live grant", async () => {
+  authDatabase(env.env);
+  const board = await newDiagram();
+  const other = await newDiagram();
+  const params = { name: "editor_ticket", arguments: { diagram: board.link } };
+  const denied = await rpc("tools/call", params, testPrincipal({ userId: "subject2" }));
+  expect(denied.result?.isError).toBe(true);
+  const readOnly = await rpcResponse("tools/call", params, testPrincipal({ scopes: ["mcp:read"] }));
+  expect(readOnly.status).toBe(403);
+  expect(readOnly.headers.get("www-authenticate")).toContain("insufficient_scope");
+  const reply = await rpc("tools/call", params);
+
+  const {
+    _meta: { ticket },
+  } = z.object({ _meta: z.object({ ticket: z.uuid() }) }).parse(reply.result);
+
+  expect(JSON.stringify(reply.result?.content)).not.toContain(ticket);
+  const origin = "https://design.example";
+
+  const redeem = (id: string) =>
+    worker.fetch(
+      new Request(origin + "/api/embed/" + id, {
+        method: "POST",
+        headers: { origin },
+        body: ticket,
+      }),
+      env.env,
+      testCtx(),
+    );
+
+  const db = authDatabase(env.env);
+
+  const until = z
+    .number()
+    .parse(db.prepare("SELECT ticket_until FROM editor_sessions").get()?.ticket_until);
+
+  expect(until).toBeLessThanOrEqual(Date.now() + 60000);
+  const now = vi.spyOn(Date, "now").mockReturnValue(until);
+
+  try {
+    expect((await redeem(board.id)).status).toBe(403);
+  } finally {
+    now.mockRestore();
+  }
+
+  expect((await redeem(other.id)).status).toBe(403);
+  const response = await redeem(board.id);
+  expect(response.status).toBe(204);
+  expect((await redeem(board.id)).status).toBe(403);
+  const cookie = requiredTestValue(response.headers.get("set-cookie"));
+  expect(cookie).toContain("Partitioned");
+
+  const read = (id: string) =>
+    worker.fetch(
+      new Request(origin + "/api/d/" + id, { headers: { cookie: cookie.split(";")[0] } }),
+      env.env,
+      testCtx(),
+    );
+
+  expect((await read(board.id)).status).toBe(200);
+  expect((await read(other.id)).status).toBe(401);
+  env.kv.values.delete("grant:subject1:test-grant");
+  expect((await read(board.id)).status).toBe(401);
 });

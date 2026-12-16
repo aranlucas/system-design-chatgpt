@@ -20,6 +20,13 @@ not call the opener again for hydration. `list_diagrams` refreshes/paginates it.
 Diagram URLs pass `join_session` validation before navigation. The editor frame is
 restricted to the deployment's exact origin by URL validation and resource CSP.
 
+The app-only `editor_ticket` tool requires both MCP read and write scopes and
+checks ownership. The chooser passes the ticket from result `_meta` to the
+iframe in a fragment. The bootstrap page removes the fragment and redeems it
+once within 60 seconds. The resulting partitioned cookie covers only that
+diagram and is independent of the browser login. See [setup](setup.md) for
+session lifetimes and the required D1 migration.
+
 The chooser sits outside the drawing surface because Excalidraw's library is for
 reusable artwork. Editor actions use Excalidraw menus. **All diagrams** returns to
 the chooser. **Use selection in chat** attaches diagram/selection context through the

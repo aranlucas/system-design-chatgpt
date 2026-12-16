@@ -117,6 +117,10 @@ export function validSubject(sub: string) {
 }
 
 export async function sessionSubject(request: Request, env: Env) {
+  return (await browserIdentity(request, env))?.sub ?? null;
+}
+
+export async function browserIdentity(request: Request, env: Env) {
   if (!request.headers.get("cookie")?.includes("better-auth.session_token=")) {
     return null;
   }
@@ -133,7 +137,9 @@ export async function sessionSubject(request: Request, env: Env) {
     .bind(session.user.id, providerId)
     .first<string>("accountId");
 
-  return sub && validSubject(sub) ? sub : null;
+  return sub && validSubject(sub)
+    ? { kind: "browser" as const, sub, id: session.session.id }
+    : null;
 }
 
 export async function startLogin(request: Request, env: Env, callbackURL: string) {

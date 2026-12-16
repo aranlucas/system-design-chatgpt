@@ -82,9 +82,20 @@ placeholder. Ownership always uses the verified subject.
 Logout only clears the local session. Leave post-logout URLs empty. Set
 `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET` and a fresh random `BETTER_AUTH_SECRET`
 (at least 32 characters) separately in each Worker's secrets or in ignored
-`.dev.vars` for development. Apply [the session schema](../migrations/0001-auth.sql)
+`.dev.vars` for development. Apply [the session schema](../migrations/0001-auth.sql) and
+[the editor session schema](../migrations/0002-editor.sql)
 to each environment's D1 before enabling sign-in. The existing OAuth KV remains
 the MCP grant store. No shared-auth MCP resource registration is required.
+
+The ChatGPT workspace requests an app-only `editor_ticket` with the owner's
+read/write MCP authorization. The iframe sends the ticket from its URL fragment
+to the Worker once, within 60 seconds. The Worker stores only hashes and sets a
+separate Secure, HttpOnly, partitioned cookie for that diagram. The main login
+cookie stays SameSite=Lax. Reopen the board in ChatGPT when the editor session
+expires (15 minutes or the MCP token expiry, whichever comes first). Browsers
+must support partitioned cookies. Revoking the MCP grant ends embedded access.
+Local logout ends browser access. Sockets recheck the corresponding session
+and ownership on incoming messages and before sending updates.
 
 ### Before merging
 
@@ -110,7 +121,9 @@ node scripts/map-owners.mjs < /private/pairs.json > /private/preview.sql
 node scripts/map-owners.mjs --sql < /private/pairs.json > /private/remap.sql
 ```
 
-Review counts on a local copy, then review and apply the generated updates to
+The script rejects duplicate sources and destinations. Run the preview on a local
+copy. Resolve every missing source or occupied destination before generating
+updates. Review and apply the generated updates to
 the matching D1 at cutover. Repeat per environment. Updates are idempotent and
 include private templates. Unmapped rows stay private. Do not migrate sessions,
 grants or subscriptions. Users sign in again, reconnect MCP and resubscribe.
