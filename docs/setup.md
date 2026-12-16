@@ -15,15 +15,17 @@ Use the URL Portless prints. Its first run may need permission to bind port 443 
 trust its local certificate. Node clients outside Portless may need
 `NODE_EXTRA_CA_CERTS=~/.portless/ca.pem`.
 
-Configure shared sign-in below, then open the local URL and create a diagram.
+For shared sign-in, use an HTTPS development hostname you control that proxies
+to the local app and preserves its public origin. Register that exact hostname
+below, open it in the browser and create a diagram. Use the same origin for MCP.
 Register the local MCP endpoint with your client:
 
 ```sh
-claude mcp add --transport http system-design https://system-design-chatgpt.localhost/mcp
-codex mcp add system-design --url https://system-design-chatgpt.localhost/mcp
+claude mcp add --transport http system-design https://design-dev.example.com/mcp
+codex mcp add system-design --url https://design-dev.example.com/mcp
 ```
 
-Substitute the worktree origin when applicable. Approve the OAuth flow, then tell the
+Replace the example hostname with your actual HTTPS development host. Approve the OAuth flow, then tell the
 agent “join” with your diagram URL. Use your deployment origin for a hosted server.
 
 ## Cloudflare resources and deployment
@@ -62,13 +64,20 @@ configured in Cloudflare; this repository's GitHub workflow runs checks, not dep
 ## Shared auth
 
 For each deployment, use **Create client** at [Auth operator](https://auth.aranlucas.workers.dev/account/operator).
-Create a confidential web client with `client_secret_basic`, authorization code,
-PKCE S256 and `openid profile email`. Register the exact callback for each origin.
+Create a separate confidential web client with only the `authorization_code` grant,
+HTTP Basic (`client_secret_basic`), PKCE S256 and scopes `openid profile email`.
+The provider rejects client secrets sent in the request body. Register the exact
+HTTPS callback on a non-loopback host. Replace the example preview and development
+hosts with the actual deployed hostnames. Never register a wildcard or loopback URL.
 
 - Production default — `https://system-design-chatgpt.aranlucas.workers.dev/api/auth/callback/sidequest`
-- Preview — `https://<actual-preview-host>/api/auth/callback/sidequest`
-- Portless — `https://system-design-chatgpt.localhost/api/auth/callback/sidequest`
-  (use the printed host for a worktree)
+- Preview — `https://design-preview.example.com/api/auth/callback/sidequest`
+- Development — `https://design-dev.example.com/api/auth/callback/sidequest`
+
+The ID token establishes identity. After verification, the Worker calls UserInfo
+with the access token and requires the same `sub`. Profile fields come from UserInfo.
+If email is absent, Better Auth stores an unverified `<sub>@users.sidequest.invalid`
+placeholder. Ownership always uses the verified subject.
 
 Logout only clears the local session. Leave post-logout URLs empty. Set
 `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET` and a fresh random `BETTER_AUTH_SECRET`

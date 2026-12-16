@@ -13,7 +13,11 @@ const scopes = ["openid", "profile", "email"];
 const idTokenClaims = z.object({
   iss: z.literal(issuer),
   sub: z.string().refine(validSubject),
-  email: z.string().min(1),
+});
+
+const userInfoClaims = z.object({
+  sub: z.string(),
+  email: z.email().nullish(),
   email_verified: z.boolean().optional(),
   name: z.string().nullish(),
   picture: z.string().nullish(),
@@ -54,33 +58,51 @@ function auth(request: Request, env: Env, interactive = false) {
                 scopes,
                 requireIdTokenVerification: true,
                 disableProviderLogout: true,
-                // Better Auth verifies present ID tokens (including nonce) before
-                // this hook. Override its UserInfo fallback for missing tokens.
-                getUserInfo: async ({ idToken }) => {
-                  if (!idToken || decodeProtectedHeader(idToken).alg !== "RS256") {
+                // genericOAuth verifies a present ID token and nonce before this
+                // hook, but also invokes it when the token is missing.
+                getUserInfo: async ({ idToken, accessToken, scopes: granted }) => {
+                  if (
+                    !idToken ||
+                    !accessToken ||
+                    !scopes.every((scope) => granted?.includes(scope)) ||
+                    decodeProtectedHeader(idToken).alg !== "RS256"
+                  ) {
                     return null;
                   }
 
-                  const claims = await idTokenClaims.safeParseAsync(decodeJwt(idToken));
+                  const claims = idTokenClaims.safeParse(decodeJwt(idToken));
 
                   if (!claims.success) {
                     return null;
                   }
 
-                  const { sub, email, email_verified, name, picture } = claims.data;
+                  const response = await fetch(issuer + "/oauth2/userinfo", {
+                    headers: { Authorization: "Bearer " + accessToken },
+                    redirect: "error",
+                  });
+
+                  if (!response.ok) {
+                    return null;
+                  }
+
+                  const profile = userInfoClaims.safeParse(await response.json());
+                  const { sub } = claims.data;
+
+                  if (!profile.success || profile.data.sub !== sub) {
+                    return null;
+                  }
+
+                  const { email, email_verified, name, picture } = profile.data;
 
                   return {
                     sub,
-                    email,
-                    emailVerified: email_verified === true,
+                    email: email ?? sub + "@users.sidequest.invalid",
+                    emailVerified: Boolean(email) && email_verified === true,
                     name: name ?? "",
                     image: picture ?? undefined,
                   };
                 },
-                accountSubject: ({ profile, tokens }) =>
-                  scopes.every((scope) => tokens.scopes?.includes(scope))
-                    ? (profile.sub ?? "")
-                    : "",
+                accountSubject: ({ profile }) => profile.sub ?? "",
               },
             ],
           }),

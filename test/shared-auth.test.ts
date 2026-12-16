@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { authDatabase } from "@test/helpers/auth.ts";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -34,9 +35,10 @@ async function login(fault = "", mcp = false, loginPath = "/api/auth/login") {
 
   const userInfo = vi.fn(() =>
     Response.json({
-      sub: "subject123",
-      name: "Fallback",
-      email: "fallback@example.com",
+      sub: fault === "profile mismatch" ? "subject456" : "subject123",
+      name: "Test",
+      picture: "https://design.example/avatar.png",
+      email: fault === "no email" ? undefined : "test@example.com",
       email_verified: true,
     }),
   );
@@ -49,27 +51,40 @@ async function login(fault = "", mcp = false, loginPath = "/api/auth/login") {
     if (url.pathname === "/api/auth/.well-known/openid-configuration") {
       return Response.json({
         issuer,
-        authorization_endpoint: issuer + "/authorize",
-        token_endpoint: issuer + "/token",
-        userinfo_endpoint: issuer + "/userinfo",
-        jwks_uri: issuer + "/keys",
+        authorization_endpoint: issuer + "/oauth2/authorize",
+        token_endpoint: issuer + "/oauth2/token",
+        userinfo_endpoint: issuer + "/oauth2/userinfo",
+        jwks_uri: issuer + "/jwks",
         id_token_signing_alg_values_supported: [alg],
       });
     }
 
-    if (url.href === issuer + "/keys") {
+    if (url.href === issuer + "/jwks") {
       return Response.json({ keys: [await exportJWK(publicKey)] });
     }
 
-    if (url.href === issuer + "/userinfo") {
+    if (url.href === issuer + "/oauth2/userinfo") {
+      if (new Headers(init?.headers).get("authorization") !== "Bearer upstream") {
+        return new Response(null, { status: 401 });
+      }
+
       return userInfo();
     }
 
-    if (url.href !== issuer + "/token") {
+    if (url.href !== issuer + "/oauth2/token") {
       throw new Error("Unexpected fetch");
     }
 
     const body = new URLSearchParams(await new Response(init?.body).text());
+
+    if (
+      body.has("client_secret") ||
+      new Headers(init?.headers).get("authorization") !== "Basic " + btoa("client:secret")
+    ) {
+      return Response.json({ error: "invalid_client" }, { status: 401 });
+    }
+
+    expect(body.get("grant_type")).toBe("authorization_code");
     expect(body.get("redirect_uri")).toBe(origin + callback);
     expect(
       Buffer.from(
@@ -82,9 +97,13 @@ async function login(fault = "", mcp = false, loginPath = "/api/auth/login") {
 
     const token = await new SignJWT({
       nonce: fault === "nonce" ? "wrong" : nonce,
-      name: "Test",
-      email: "test@example.com",
-      email_verified: true,
+      auth_time: Math.floor(Date.now() / 1000),
+      acr: "urn:example:password",
+      at_hash: Buffer.from(
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode("upstream")),
+      )
+        .subarray(0, 16)
+        .toString("base64url"),
     })
       .setProtectedHeader({ alg })
       .setSubject("subject123")
@@ -176,8 +195,9 @@ it("binds PKCE to the browser, rejects replay and revokes the session on logout"
   expect(cookie).toContain("session_token=");
   expect(response.headers.get("set-cookie")).toContain("HttpOnly");
   expect(response.headers.get("set-cookie")).toContain("Secure");
-  expect(userInfo).not.toHaveBeenCalled();
-  expect(db.prepare("SELECT name, email FROM user").get()).toEqual({
+  expect(userInfo).toHaveBeenCalledOnce();
+  expect(db.prepare("SELECT name, email, image FROM user").get()).toEqual({
+    image: "https://design.example/avatar.png",
     name: "Test",
     email: "test@example.com",
   });
@@ -199,8 +219,9 @@ it.each([
   "scope",
   "nonce",
 ])("rejects invalid ID token or scope (%s)", async (fault) => {
-  const { finish, db } = await login(fault);
+  const { finish, db, userInfo } = await login(fault);
   expect(cookies(await finish())).not.toContain("session_token=");
+  expect(userInfo).not.toHaveBeenCalled();
   expect(db.prepare("SELECT * FROM session").all()).toHaveLength(0);
 });
 
@@ -233,4 +254,52 @@ it("resumes the validated MCP request after shared login and still requires cons
   const consent = await call(destination, cookies(response));
   expect(consent.status).toBe(200);
   expect(await consent.text()).toContain('name="handle"');
+});
+
+it("rejects a UserInfo subject different from the verified ID token", async () => {
+  const { finish, db, userInfo } = await login("profile mismatch");
+  expect(cookies(await finish())).not.toContain("session_token=");
+  expect(userInfo).toHaveBeenCalledOnce();
+  expect(db.prepare("SELECT * FROM user").all()).toHaveLength(0);
+  expect(db.prepare("SELECT * FROM session").all()).toHaveLength(0);
+});
+
+it("uses a subject-based placeholder when UserInfo omits email", async () => {
+  const { finish, db } = await login("no email");
+  expect(cookies(await finish())).toContain("session_token=");
+  expect(db.prepare("SELECT email, emailVerified FROM user").get()).toEqual({
+    email: "subject123@users.sidequest.invalid",
+    emailVerified: 0,
+  });
+});
+
+it("rejects client_secret_post for an operator-created client", async () => {
+  await login();
+
+  const response = await fetch(expectedIssuer + "/oauth2/token", {
+    method: "POST",
+    body: new URLSearchParams({
+      client_id: "client",
+      client_secret: "secret",
+      grant_type: "authorization_code",
+      code: "test",
+    }),
+  });
+
+  expect(response.status).toBe(401);
+  expect(await response.json()).toEqual({ error: "invalid_client" });
+});
+
+it("documents only HTTPS web callbacks on non-loopback hosts", () => {
+  const guide = readFileSync("docs/setup.md", "utf8");
+  const callbacks = guide.split("`").filter((value) => value.endsWith(callback));
+  expect(callbacks).toHaveLength(3);
+
+  for (const value of callbacks) {
+    const url = new URL(value);
+    expect(url.protocol).toBe("https:");
+    expect(url.hostname).not.toMatch(/(^localhost\.*$|^127\.|^\[::1\]$|\.localhost$)/);
+    expect(url.pathname).toBe(callback);
+    expect(url.username + url.password + url.hash + url.search).toBe("");
+  }
 });
