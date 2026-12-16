@@ -1,3 +1,4 @@
+import { ensureSchema } from "./database.ts";
 import { HTTPException } from "hono/http-exception";
 
 export const MAX_JSON_BYTES = 1024 * 1024;
@@ -92,17 +93,23 @@ export class TokenBucket {
   }
 }
 
-/** D1's atomic upsert makes the allowance consistent across Worker isolates. */
-export async function takeBudget(env: Env, key: string, limit: number, seconds = 60) {
-  await env.DB.prepare(
-    "CREATE TABLE IF NOT EXISTS request_budgets (key TEXT PRIMARY KEY, window INTEGER NOT NULL, count INTEGER NOT NULL)",
-  ).run();
+const lastPrunedMinute = new WeakMap<D1Database, number>();
+
+/** All callers share minute windows so expired keys can be pruned together. */
+export async function takeBudget(env: Env, key: string, limit: number) {
+  await ensureSchema(env);
+  const minute = Math.floor(Date.now() / 60_000);
+
+  if (lastPrunedMinute.get(env.DB) !== minute) {
+    await env.DB.prepare("DELETE FROM request_budgets WHERE window < ?").bind(minute).run();
+    lastPrunedMinute.set(env.DB, minute);
+  }
 
   const row =
     await env.DB.prepare(`INSERT INTO request_budgets (key, window, count) VALUES (?, ?, 1)
     ON CONFLICT(key) DO UPDATE SET count = CASE WHEN window = excluded.window THEN count + 1 ELSE 1 END,
     window = excluded.window WHERE window != excluded.window OR count < ? RETURNING count`)
-      .bind(key, Math.floor(Date.now() / (seconds * 1000)), limit)
+      .bind(key, minute, limit)
       .first<BudgetRow>();
 
   if (!row) {

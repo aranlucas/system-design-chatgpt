@@ -2,6 +2,7 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  define: { "import.meta.env.VITE_BUILD_SHA": JSON.stringify("test-revision") },
   resolve: {
     tsconfigPaths: true,
     alias: {
