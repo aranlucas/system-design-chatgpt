@@ -9,7 +9,7 @@ export const MCP_ROUTE = "/mcp";
 
 export const AUTHORIZE_ENDPOINT = "/authorize";
 
-export const CALLBACK_PATH = "/api/auth/callback/aran-auth";
+export const CALLBACK_PATH = "/api/auth/callback/sidequest";
 
 export const TOKEN_ENDPOINT = "/oauth/token";
 

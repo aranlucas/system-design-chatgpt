@@ -1,3 +1,4 @@
+import { sha256 } from "./store.ts";
 import { browserUser, browserLogin } from "./browser-auth.ts";
 import { configured, validSubject } from "./shared-auth.ts";
 import { z } from "zod";
@@ -148,7 +149,7 @@ export async function oauthRoutes(request: Request, env: Env): Promise<Response>
         return renderMessage(401, "Sign in again to authorize this client.");
       }
 
-      return await decide(request, user, oauth);
+      return await decide(request, user, oauth, env.OAUTH_KV);
     }
 
     if (request.method === "GET") {
@@ -158,7 +159,7 @@ export async function oauthRoutes(request: Request, env: Env): Promise<Response>
         return await browserLogin(request, env, request.url);
       }
 
-      return await startAuthorization(authRequest, origin, oauth);
+      return await startAuthorization(authRequest, origin, oauth, user, env.OAUTH_KV);
     }
 
     return new Response(null, { status: 405, headers: { Allow: "GET, POST" } });
@@ -183,19 +184,29 @@ async function startAuthorization(
   authRequest: AuthRequest,
   origin: string,
   oauth: OAuthHelpers,
+  user: string,
+  kv: KVNamespace,
 ): Promise<Response> {
   const [consent, { handle, headers }] = await Promise.all([
     oauth.describeConsent(authRequest),
     oauth.beginConsent(authRequest),
   ]);
 
+  // Match the provider's 10-minute transaction TTL. The raw handle decrypts
+  // its transaction, so never persist it in KV.
+  await kv.put(`consent-sub:${await sha256(handle)}`, user, { expirationTtl: 600 });
   headers.set("content-type", "text/html; charset=utf-8");
 
   return new Response(consentPage(consent, handle, origin), { headers });
 }
 
 /** POST /authorize: the user pressed Allow or Deny. */
-async function decide(request: Request, user: string, oauth: OAuthHelpers): Promise<Response> {
+async function decide(
+  request: Request,
+  user: string,
+  oauth: OAuthHelpers,
+  kv: KVNamespace,
+): Promise<Response> {
   const form = await request.formData();
   const parsedHandle = z.string().min(1).safeParse(form.get("handle"));
 
@@ -210,6 +221,12 @@ async function decide(request: Request, user: string, oauth: OAuthHelpers): Prom
     headers.set("Location", redirectTo);
 
     return new Response(null, { status: 302, headers });
+  }
+
+  const subject = await kv.get(`consent-sub:${await sha256(handle)}`);
+
+  if (subject !== user) {
+    return renderMessage(403, "Consent expired or the account changed. Restart authorization.");
   }
 
   // The page decides the scope, but only from what the server supports.

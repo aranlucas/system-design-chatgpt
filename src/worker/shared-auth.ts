@@ -1,9 +1,12 @@
+import { decodeJwt, decodeProtectedHeader } from "jose";
 import { z } from "zod";
 import { betterAuth } from "better-auth";
 import { genericOAuth } from "better-auth/plugins";
 import { HTTPException } from "hono/http-exception";
 
-const providerId = "aran-auth";
+const providerId = "sidequest";
+
+const issuer = "https://auth.aranlucas.workers.dev/api/auth";
 
 const scopes = ["openid", "profile", "email"];
 
@@ -37,8 +40,7 @@ function auth(request: Request, env: Env, interactive = false) {
                 clientId: env.AUTH_CLIENT_ID,
                 clientSecret: env.AUTH_CLIENT_SECRET,
                 tokenEndpointAuth: { method: "client_secret_basic" },
-                discoveryUrl:
-                  "https://auth.aranlucas.workers.dev/api/auth/.well-known/openid-configuration",
+                discoveryUrl: issuer + "/.well-known/openid-configuration",
                 pkce: true,
                 scopes,
                 requireIdTokenVerification: true,
@@ -46,8 +48,12 @@ function auth(request: Request, env: Env, interactive = false) {
                 accountSubject: ({ profile, tokens }) => {
                   const sub = z.string().safeParse(profile.sub).data;
 
+                  // Better Auth verifies signature and nonce using discovery.
+                  // Independently restrict the verified token before linking a subject.
                   if (
                     !tokens.idToken ||
+                    decodeProtectedHeader(tokens.idToken).alg !== "RS256" ||
+                    decodeJwt(tokens.idToken).iss !== issuer ||
                     !scopes.every((scope) => tokens.scopes?.includes(scope)) ||
                     !sub ||
                     !validSubject(sub)

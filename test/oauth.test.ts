@@ -432,6 +432,24 @@ describe("OAuth authorization", () => {
     expect(rejected.headers.get("www-authenticate")).toContain('error="invalid_token"');
   });
 
+  it("rejects approval after switching accounts in the same browser", async () => {
+    const started = await consent();
+    const other = session(env.env, "subject456");
+
+    const response = await call("/authorize", {
+      method: "POST",
+      headers: { cookie: started.cookie.replace(browser, other) },
+      body: new URLSearchParams({
+        handle: started.handle,
+        decision: "allow",
+        scope: "mcp:read",
+      }),
+    });
+
+    expect(response.status).toBe(403);
+    expect(response.headers.has("location")).toBe(false);
+  });
+
   it("rejects a consent POST without its browser binding cookie", async () => {
     const started = await consent();
 

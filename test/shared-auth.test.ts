@@ -8,11 +8,11 @@ import { requiredTestValue } from "@test/helpers/required-test-value.ts";
 
 const origin = "https://design.example";
 
-const issuer = "https://issuer.example";
+const expectedIssuer = "https://auth.aranlucas.workers.dev/api/auth";
 
 const keys = generateKeyPair("RS256");
 
-const callback = "/api/auth/callback/aran-auth";
+const callback = "/api/auth/callback/sidequest";
 
 const scopes = "openid profile email";
 
@@ -28,7 +28,9 @@ function cookies(response: Response) {
 async function login(fault = "", mcp = false) {
   const { env } = makeEnv();
   const db = authDatabase(env);
-  const { publicKey, privateKey } = await keys;
+  const issuer = fault === "discovery issuer" ? "https://issuer.example" : expectedIssuer;
+  const alg = fault === "RS384" || fault === "ES256" ? fault : "RS256";
+  const { publicKey, privateKey } = await (alg === "RS256" ? keys : generateKeyPair(alg));
   let nonce = "";
   let challenge = "";
   vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
@@ -40,7 +42,7 @@ async function login(fault = "", mcp = false) {
         authorization_endpoint: issuer + "/authorize",
         token_endpoint: issuer + "/token",
         jwks_uri: issuer + "/keys",
-        id_token_signing_alg_values_supported: ["RS256"],
+        id_token_signing_alg_values_supported: [alg],
       });
     }
 
@@ -69,7 +71,7 @@ async function login(fault = "", mcp = false) {
       email: "test@example.com",
       email_verified: true,
     })
-      .setProtectedHeader({ alg: "RS256" })
+      .setProtectedHeader({ alg })
       .setSubject("subject123")
       .setIssuer(fault === "iss" ? "wrong" : issuer)
       .setAudience(fault === "aud" ? "wrong" : "client")
@@ -160,14 +162,22 @@ it("binds PKCE to the browser, rejects replay and revokes the session on logout"
   expect(await (await call("/api/auth/session", cookie)).json()).toEqual({ signedIn: false });
 });
 
-it.each(["iss", "aud", "expired", "signature", "scope", "nonce", "missing"])(
-  "rejects invalid ID token or scope (%s)",
-  async (fault) => {
-    const { finish, db } = await login(fault);
-    expect(cookies(await finish())).not.toContain("session_token=");
-    expect(db.prepare("SELECT * FROM session").all()).toHaveLength(0);
-  },
-);
+it.each([
+  "discovery issuer",
+  "RS384",
+  "ES256",
+  "iss",
+  "aud",
+  "expired",
+  "signature",
+  "scope",
+  "nonce",
+  "missing",
+])("rejects invalid ID token or scope (%s)", async (fault) => {
+  const { finish, db } = await login(fault);
+  expect(cookies(await finish())).not.toContain("session_token=");
+  expect(db.prepare("SELECT * FROM session").all()).toHaveLength(0);
+});
 
 it("ignores a live legacy GitHub session", async () => {
   const { env } = makeEnv();

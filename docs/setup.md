@@ -65,9 +65,9 @@ For each deployment, use **Create client** at [Auth operator](https://auth.aranl
 Create a confidential web client with `client_secret_basic`, authorization code,
 PKCE S256 and `openid profile email`. Register the exact callback for each origin.
 
-- Production default — `https://system-design-chatgpt.aranlucas.workers.dev/api/auth/callback/aran-auth`
-- Preview — `https://<actual-preview-host>/api/auth/callback/aran-auth`
-- Portless — `https://system-design-chatgpt.localhost/api/auth/callback/aran-auth`
+- Production default — `https://system-design-chatgpt.aranlucas.workers.dev/api/auth/callback/sidequest`
+- Preview — `https://<actual-preview-host>/api/auth/callback/sidequest`
+- Portless — `https://system-design-chatgpt.localhost/api/auth/callback/sidequest`
   (use the printed host for a worktree)
 
 Logout only clears the local session. Leave post-logout URLs empty. Set

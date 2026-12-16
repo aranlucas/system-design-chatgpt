@@ -78,7 +78,7 @@ export function session(env: Env, sub: string, secure = true) {
     now,
   );
   db.prepare(
-    "INSERT INTO account(id,userId,providerId,accountId,createdAt,updatedAt) VALUES(?,?,'aran-auth',?,?,?)",
+    "INSERT INTO account(id,userId,providerId,accountId,createdAt,updatedAt) VALUES(?,?,'sidequest',?,?,?)",
   ).run(token, token, sub, now, now);
   db.prepare(
     "INSERT INTO session(id,userId,token,expiresAt,createdAt,updatedAt) VALUES(?,?,?,?,?,?)",
