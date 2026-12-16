@@ -10,7 +10,7 @@ import {
 } from "@/app/validation.ts";
 import { apiErrorMessage } from "@/app/api-error.ts";
 
-const created = { id: "d", key: "k", name: "Diagram" };
+const created = { id: "d", name: "Diagram" };
 
 describe("small home-route validation boundaries", () => {
   it("preserves valid values and rejects malformed response and local-storage fields", () => {
@@ -28,7 +28,7 @@ describe("small home-route validation boundaries", () => {
     expect(isDiagramPage({ items: [] })).toBe(false);
     expect(isLibrary([{ ...created, openedAt: 1 }])).toBe(true);
     expect(isLibrary([{ ...created, openedAt: Infinity }])).toBe(false);
-    expect(() => assertBoundary({ ...created, key: null }, isCreatedDiagram)).toThrow(TypeError);
+    expect(() => assertBoundary({ ...created, id: null }, isCreatedDiagram)).toThrow(TypeError);
   });
   it("retains error text, structured issues, fallback behavior and extra response metadata", () => {
     const payload = {

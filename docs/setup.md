@@ -15,16 +15,18 @@ Use the URL Portless prints. Its first run may need permission to bind port 443 
 trust its local certificate. Node clients outside Portless may need
 `NODE_EXTRA_CA_CERTS=~/.portless/ca.pem`.
 
-Configure GitHub sign-in below, then open the local URL and create a diagram.
+For shared sign-in, use an HTTPS development hostname you control that proxies
+to the local app and preserves its public origin. Register that exact hostname
+below, open it in the browser and create a diagram. Use the same origin for MCP.
 Register the local MCP endpoint with your client:
 
 ```sh
-claude mcp add --transport http system-design https://system-design-chatgpt.localhost/mcp
-codex mcp add system-design --url https://system-design-chatgpt.localhost/mcp
+claude mcp add --transport http system-design https://design-dev.example.com/mcp
+codex mcp add system-design --url https://design-dev.example.com/mcp
 ```
 
-Substitute the worktree origin when applicable. Approve the OAuth flow, then tell the
-agent “join” with a board's share link. Use your deployment origin for a hosted server.
+Replace the example hostname with your actual HTTPS development host. Approve the OAuth flow, then tell the
+agent “join” with your diagram URL. Use your deployment origin for a hosted server.
 
 ## Cloudflare resources and deployment
 
@@ -59,29 +61,82 @@ previews using the configured preview resources. Never point these bindings at
 production when testing. Git-connected build commands and branch rules must be
 configured in Cloudflare; this repository's GitHub workflow runs checks, not deployment.
 
-## GitHub OAuth
+## Shared auth
 
-Create a GitHub OAuth app per deployment (GitHub **Settings → Developer settings →
-OAuth Apps**): homepage is the deployment origin; callback is
-`<origin>/github/callback`. The homepage and agents use the same callback and GitHub
-identity. GitHub sign-in requests public profile identity without email access;
-GitHub's token is not handed to the MCP client.
+For each deployment, use **Create client** at [Auth operator](https://auth.aranlucas.workers.dev/account/operator).
+Create a separate confidential web client with only the `authorization_code` grant,
+HTTP Basic (`client_secret_basic`), PKCE S256 and scopes `openid profile email`.
+The provider rejects client secrets sent in the request body. Register the exact
+HTTPS callback on a non-loopback host. Replace the example preview and development
+hosts with the actual deployed hostnames. Never register a wildcard or loopback URL.
 
-Set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` as secrets in the deployment's
-Worker settings in Cloudflare. Configure the preview deployment separately.
+- Production default — `https://system-design-chatgpt.aranlucas.workers.dev/api/auth/callback/sidequest`
+- Preview — `https://design-preview.example.com/api/auth/callback/sidequest`
+- Development — `https://design-dev.example.com/api/auth/callback/sidequest`
 
-For local sign-in, register the exact Portless/worktree origin and put the credentials
-in ignored `.dev.vars`:
+The ID token establishes identity. After verification, the Worker calls UserInfo
+with the access token and requires the same `sub`. Profile fields come from UserInfo.
+If email is absent, Better Auth stores an unverified `<sub>@users.sidequest.invalid`
+placeholder. Ownership always uses the verified subject.
 
-```dotenv
-GITHUB_CLIENT_ID=<local-app-client-id>
-GITHUB_CLIENT_SECRET=<local-app-client-secret>
+Logout only clears the local session. Leave post-logout URLs empty. Set
+`AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET` and a fresh random `BETTER_AUTH_SECRET`
+(at least 32 characters) separately in each Worker's secrets or in ignored
+`.dev.vars` for development. Apply [the session schema](../migrations/0001-auth.sql) and
+[the editor session schema](../migrations/0002-editor.sql)
+to each environment's D1 before enabling sign-in. The existing OAuth KV remains
+the MCP grant store. No shared-auth MCP resource registration is required.
+
+The ChatGPT workspace requests an app-only `editor_ticket` with the owner's
+read/write MCP authorization. The iframe sends the ticket from its URL fragment
+to the Worker once, within 60 seconds. The Worker stores only hashes and sets a
+separate Secure, HttpOnly, partitioned cookie for that diagram. The main login
+cookie stays SameSite=Lax. Reopen the board in ChatGPT when the editor session
+expires (15 minutes or the MCP token expiry, whichever comes first). Browsers
+must support partitioned cookies. Revoking the MCP grant ends embedded access.
+Local logout ends browser access. Sockets recheck the corresponding session
+and ownership on incoming messages and before sending updates.
+
+### Before merging
+
+Share links stop working as credentials. Everyone who used one, including interviewers,
+needs a shared-auth account from the operator. Only the mapped owner can open a
+board. There is no additional diagram allowlist. Verify ownership before cutover.
+Every owner and MCP user needs a shared Auth account. For a missing account,
+an operator in the Auth checkout sets `D1_ACCOUNT_ID`, `D1_DATABASE_ID` and
+`D1_API_TOKEN` for Auth's database and runs
+`pnpm run create-user person@example.test "Display Name"` without `--admin`.
+Save the generated password securely.
+
+### Migrate ownership
+
+Back up D1. Verify each numeric GitHub ID and the corresponding shared-auth
+subject independently. Never infer pairs from email or display names. Keep a
+private JSON file outside this checkout with pairs such as
+`[["github%3A42","subject42"]]`. The offline runner emits read-only counts by
+default. It never opens a database.
+
+```sh
+node scripts/map-owners.mjs < /private/pairs.json > /private/preview.sql
+node scripts/map-owners.mjs --sql < /private/pairs.json > /private/remap.sql
 ```
 
-Without both secrets, `/mcp` still challenges for a token but `/authorize` reports
-unconfigured sign-in. Production and preview use separate `OAUTH_KV` namespaces for
-auth state. OAuth needs an interactive browser; unattended clients cannot authorize
-themselves. See [access boundaries](design.md#access-and-privacy) for scopes and sharing.
+The script rejects duplicate sources and destinations. Run the preview on a local
+copy. Resolve every missing source or occupied destination before generating
+updates. Review and apply the generated updates to
+the matching D1 at cutover. Repeat per environment. Updates are idempotent and
+include private templates. Unmapped rows stay private. Do not migrate sessions,
+grants or subscriptions. Users sign in again, reconnect MCP and resubscribe.
+
+### After merging
+
+Share links no longer grant access. Anyone who used one needs a shared-auth account
+from the operator and must own the diagram. Have users sign in again and bookmark
+`/d/<id>`. Old URLs drop the secret at sign-in. Unowned boards remain inaccessible
+until the operator verifies and assigns ownership. Existing key hashes and library
+keys stay in D1 and are ignored. No token cleanup migration is required.
+Retire the dedicated GitHub OAuth apps and remove `GITHUB_CLIENT_ID` and
+`GITHUB_CLIENT_SECRET` from Worker settings and local files.
 
 ## Local checks
 

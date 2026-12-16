@@ -45,13 +45,13 @@ export function embeddedCanvasUrl(diagram: string, origin: string, hostOrigin: s
     url.username ||
     url.password ||
     !/^\/d\/[A-Za-z0-9_-]{8,64}$/.test(url.pathname) ||
-    !/^[A-Za-z0-9_-]+$/.test(url.searchParams.get("k") ?? "") ||
     !embeddedHostOrigin(new URLSearchParams({ host_origin: hostOrigin }).toString())
   ) {
-    throw new Error("Use a diagram share link from this deployment.");
+    throw new Error("Use a diagram URL from this deployment.");
   }
 
   url.hash = "";
+  url.search = "";
   url.searchParams.set("host_origin", hostOrigin);
 
   return url.href;

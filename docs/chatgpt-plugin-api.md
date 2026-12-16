@@ -17,8 +17,15 @@ or `window.openai` dependency; it does not implement the full SDK surface.
 `open_canvas` is app-only and advertises sidebar (`global`) and conversation (`thread`)
 entrypoints. Its launch result hydrates the owner-scoped chooser; the workspace must
 not call the opener again for hydration. `list_diagrams` refreshes/paginates it.
-Shared links pass `join_session` validation before navigation. The editor frame is
+Diagram URLs pass `join_session` validation before navigation. The editor frame is
 restricted to the deployment's exact origin by URL validation and resource CSP.
+
+The app-only `editor_ticket` tool requires both MCP read and write scopes and
+checks ownership. The chooser passes the ticket from result `_meta` to the
+iframe in a fragment. The bootstrap page removes the fragment and redeems it
+once within 60 seconds. The resulting partitioned cookie covers only that
+diagram and is independent of the browser login. See [setup](setup.md) for
+session lifetimes and the required D1 migration.
 
 The chooser sits outside the drawing surface because Excalidraw's library is for
 reusable artwork. Editor actions use Excalidraw menus. **All diagrams** returns to
@@ -34,18 +41,18 @@ placeholders; the workspace loads the full editor.
 
 ## Host acceptance checks
 
-Use a test deployment with [GitHub OAuth configured](setup.md#github-oauth). Connect
+Use a test deployment with [shared auth configured](setup.md#shared-auth). Connect
 its HTTPS `/mcp` endpoint to the development plugin and rescan. Creating a repository
 or running local tests does not change an installed plugin's endpoint.
 
 - Open both sidebar and conversation entrypoints. Check chooser hydration, pagination,
-  refresh, an empty library and shared-link access.
+  refresh, an empty library and denial of other users’ boards.
 - Open a board, make browser and agent edits, and confirm synchronization. Select
   components, use **Use selection in chat**, and ask the model to act on them.
 - Check theme changes, keyboard access, narrow layouts, clipboard actions, and
   **All diagrams**. A host without context updates must still allow drawing.
 - Check a deep link with a URL-encoded `diagram` query parameter, malformed input,
-  a revoked link and a foreign-deployment link. Foreign origins must be rejected
+  a deleted board and a foreign-deployment link. Foreign origins must be rejected
   before tool calls or frame navigation.
 - Check inline preview refresh/fullscreen and [MCP Events](setup.md#mcp-events).
 

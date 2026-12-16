@@ -44,7 +44,7 @@ export const setupCommands = () => [
   { client: "Codex", cmd: `codex mcp add system-design --url ${mcpUrl()}` },
 ];
 
-export const linkFor = (id: string, key: string) => `${location.origin}/d/${id}?k=${key}`;
+export const linkFor = (id: string) => `${location.origin}/d/${id}`;
 
 /** Name shown on this browser's cursor for other people on the board. */
 const NAME = "sdc.name";

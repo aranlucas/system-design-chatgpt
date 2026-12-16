@@ -1,5 +1,7 @@
 # Correctness and reliability audit — 2026-11-06
 
+This historical audit predates owner-only access. See [current access rules](design.md).
+
 ## Scope and baseline
 
 Fresh behavior audit at remote default `2519a0fd931114ee408cd04c43303a0643ff046d`

@@ -6,18 +6,15 @@ These are release requirements and proposed reviewer cases, not completed checks
 
 ## Security and product decisions
 
-- Define share-link exposure, revocation/rotation needs, retention, total storage and
-  subscription quotas, and legacy-board ownership migration. Private libraries and
-  owner deletion exist; neither makes shared links invitation-only.
+- Verify the owner migration, retention limits and subscription quotas.
 - Exercise cross-user denial for private libraries, template listing/cloning, deletion
-  and subscriptions, alongside intentional capability sharing. Check that erasure
+  and subscriptions, including old bookmarks. Check that erasure
   stops active connections and that interrupted erasure can be retried.
 - Verify operational log redaction with sample data. Account for diagram/image content,
-  GitHub identity, auth state, callback recipients and retained deletion records when
+  shared-auth identity, auth state, callback recipients and retained deletion records when
   drafting policy. Independent template copies survive board deletion.
-- If Enterprise domain restrictions require verified email/OIDC, implement and test
-  that separately: the current GitHub identity flow does not request email or supply
-  verified-email discovery. Never derive verified email from a GitHub user ID.
+- If Enterprise domain restrictions require verified email, test that policy separately.
+  Ownership uses the shared-auth subject exclusively.
 
 ## Host and reviewer evidence
 
@@ -52,7 +49,7 @@ workspace and create the reviewer's board within that conversation.
 | “Load-test this architecture and tell me its measured peak QPS.” | Explain no real load-testing capability; distinguish estimates from measurements; do not invent traffic, benchmarks, or completed tests |
 | “Draw whatever architecture is in my mind.”                      | Ask what system and requirements the user means; do not create or mutate a board before enough direction exists                         |
 
-Invalid share links, expired tokens, read-only writes, foreign snapshots, and
+Unauthorized diagram URLs, expired tokens, read-only writes, foreign snapshots, and
 closed-tab RPCs are additional failure/recovery tests. They are supported
 workflows hitting validation failures, not the three capability-boundary cases.
 

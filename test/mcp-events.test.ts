@@ -1,3 +1,14 @@
+import { authDatabase } from "@test/helpers/auth.ts";
+import worker from "@/worker/index.ts";
+import {
+  testCtx,
+  makeEnv,
+  makeRoom,
+  makeRoomCtx,
+  makeWs,
+  testPrincipal,
+  type TestEnv,
+} from "@test/helpers/fakes.ts";
 import { promiseResult } from "@/shared/promise-result.ts";
 import { requiredTestValue } from "@test/helpers/required-test-value.ts";
 import { strictFake } from "@test/helpers/strict-fake.ts";
@@ -21,16 +32,8 @@ import type { El } from "@/shared/protocol.ts";
 import { deliverDiagramEvent, resetVerificationCache } from "@/worker/events.ts";
 import { handleMcp } from "@/worker/mcp.ts";
 import { DiagramRoom } from "@/worker/room.ts";
-import { createDiagram, listDiagrams, shareLink } from "@/worker/store.ts";
+import { createDiagram, listDiagrams, diagramUrl } from "@/worker/store.ts";
 import { VIEW_URI, WORKSPACE_URI } from "@/worker/view.ts";
-import {
-  makeEnv,
-  makeRoom,
-  makeRoomCtx,
-  makeWs,
-  testPrincipal,
-  type TestEnv,
-} from "@test/helpers/fakes.ts";
 
 const PROTOCOL_VERSION = "2026-07-28";
 
@@ -208,7 +211,11 @@ afterEach(() => {
 });
 
 /** Send one JSON-RPC request on the 2026-07-28 era and return its result or error. */
-async function rpc(method: string, params: Record<string, JsonInput>, principal = testPrincipal()) {
+function rpcResponse(
+  method: string,
+  params: Record<string, JsonInput>,
+  principal = testPrincipal(),
+) {
   const target =
     method === "resources/read" ? params.uri : method === "tools/call" ? params.name : undefined;
 
@@ -225,7 +232,7 @@ async function rpc(method: string, params: Record<string, JsonInput>, principal 
     headers.set("mcp-name", targetName.data);
   }
 
-  const response = await handleMcp(
+  return handleMcp(
     new Request("https://design.example/mcp", {
       method: "POST",
       headers,
@@ -246,7 +253,10 @@ async function rpc(method: string, params: Record<string, JsonInput>, principal 
     env.env,
     principal,
   );
+}
 
+async function rpc(...args: Parameters<typeof rpcResponse>) {
+  const response = await rpcResponse(...args);
   const text = await response.text();
 
   // The handler answers over SSE, so the payload is in a data: frame.
@@ -278,9 +288,9 @@ const rpcEvents = (...args: Parameters<typeof rpc>): Promise<RpcReply<EventsList
   rpcParsed(eventsListSchema, ...args);
 
 async function newDiagram(name = "Board") {
-  const d = await createDiagram(env.env, name);
+  const d = await createDiagram(env.env, name, undefined, "subject1");
 
-  return { ...d, link: shareLink("https://design.example", d.id, d.key) };
+  return { ...d, link: diagramUrl("https://design.example", d.id) };
 }
 
 describe("public MCP tool metadata", () => {
@@ -300,8 +310,8 @@ describe("public MCP tool metadata", () => {
     });
   });
   it("launches without required arguments and scopes the chooser to the signed-in owner", async () => {
-    const mine = await createDiagram(env.env, "Mine", undefined, "github%3A1");
-    await createDiagram(env.env, "Another user's board", undefined, "github%3A2");
+    const mine = await createDiagram(env.env, "Mine", undefined, "subject1");
+    await createDiagram(env.env, "Another user's board", undefined, "subject2");
 
     const reply = await rpcParsed(workspaceResultSchema, "tools/call", {
       name: "open_canvas",
@@ -312,14 +322,16 @@ describe("public MCP tool metadata", () => {
     expect(reply.result?.isError).not.toBe(true);
     expect(reply.result?.structuredContent?.diagrams).toHaveLength(1);
     expect(reply.result?.structuredContent?.diagrams[0]).toMatchObject({ name: "Mine" });
-    expect(reply.result?.structuredContent?.diagrams[0].diagram).toContain(`/d/${mine.id}?k=`);
+    expect(reply.result?.structuredContent?.diagrams[0].diagram).toBe(
+      `https://design.example/d/${mine.id}`,
+    );
   });
-  it("accepts an explicitly shared board and rejects revoked links and invalid pagination", async () => {
+  it("accepts an owned board and rejects revoked links and invalid pagination", async () => {
     const board = await newDiagram("Shared");
 
     const reply = await rpcParsed(workspaceResultSchema, "tools/call", {
       name: "open_canvas",
-      arguments: { diagram: board.link },
+      arguments: { diagram: board.link + "?k=legacy" },
     });
 
     expect(reply.result?.structuredContent?.activeDiagram).toBe(board.link);
@@ -335,7 +347,7 @@ describe("public MCP tool metadata", () => {
 
     const revoked = await rpcParsed(workspaceResultSchema, "tools/call", {
       name: "open_canvas",
-      arguments: { diagram: board.link },
+      arguments: { diagram: board.link + "?k=legacy" },
     });
 
     expect(revoked.result?.isError).toBe(true);
@@ -363,12 +375,30 @@ describe("public MCP tool metadata", () => {
       expect.objectContaining({ url: "https://design.example/mcp-workspace.html" }),
     );
   });
-  it("renders scene data through MCP 2.0 and rejects a revoked share link", async () => {
+  it("denies another subject the scene even with an existing library key", async () => {
+    const board = await newDiagram();
+    env.db.library.set(board.id, "old-key");
+
+    const reply = await rpcParsed(
+      renderSceneResultSchema,
+      "tools/call",
+      {
+        name: "render_scene",
+        arguments: { diagram: board.link + "?k=old-key" },
+      },
+      testPrincipal({ userId: "subject2" }),
+    );
+
+    expect(reply.result?.isError).toBe(true);
+    expect(reply.result?.structuredContent).toBeUndefined();
+  });
+
+  it("renders scene data through MCP 2.0 and rejects a deleted diagram", async () => {
     const diagram = await newDiagram();
 
     const { result, error } = await rpcParsed(renderSceneResultSchema, "tools/call", {
       name: "render_scene",
-      arguments: { diagram: diagram.link },
+      arguments: { diagram: diagram.link + "?k=old" },
     });
 
     expect(error).toBeUndefined();
@@ -378,7 +408,7 @@ describe("public MCP tool metadata", () => {
 
     const failed = await rpcParsed(renderSceneResultSchema, "tools/call", {
       name: "render_scene",
-      arguments: { diagram: diagram.link },
+      arguments: { diagram: diagram.link + "?k=old" },
     });
 
     expect(failed.result?.isError).toBe(true);
@@ -435,7 +465,7 @@ describe("public MCP tool metadata", () => {
     const reply = await rpcTools("tools/list", {});
     expect(reply.error).toBeUndefined();
     const tools = requiredTestValue(reply.result).tools;
-    expect(tools).toHaveLength(18);
+    expect(tools).toHaveLength(19);
 
     for (const tool of tools) {
       expect(tool.annotations?.readOnlyHint).toBeTypeOf("boolean");
@@ -504,9 +534,8 @@ describe("events/subscribe", () => {
     // The endpoint was challenged before any event could be sent to it.
     expect(receiver.deliveries[0].body).toMatchObject({ type: "verification" });
     const row = env.db.event_subscriptions.get(requiredTestValue(result).id);
-    expect(row).toMatchObject({ user_id: "github%3A1", event_name: "diagram.changed" });
-    // The share link is the credential, so the key must not be stored.
-    expect(JSON.stringify(row)).not.toContain(d.key);
+    expect(row).toMatchObject({ user_id: "subject1", event_name: "diagram.changed" });
+    expect(row?.key_hash).toBe("");
   });
   it("signs the verification challenge like any other delivery", async () => {
     const d = await newDiagram();
@@ -578,7 +607,8 @@ describe("events/subscribe", () => {
 
     const { error } = await rpc(
       "events/subscribe",
-      subscribeParams(shareLink("https://design.example", d.id, "wrong-key")),
+      subscribeParams(d.link + "?k=legacy"),
+      testPrincipal({ userId: "subject2" }),
     );
 
     expect(requiredTestValue(error).code).toBe(-32012);
@@ -615,7 +645,7 @@ describe("events/unsubscribe", () => {
 
 /** A diagram, a subscription to it, and a room wired to a drainable context. */
 interface Watched {
-  d: { id: string; key: string; name: string; link: string };
+  d: { id: string; name: string; link: string };
   room: DiagramRoom;
   ctx: ReturnType<typeof makeRoomCtx>;
 }
@@ -708,8 +738,8 @@ describe("delivery", () => {
     await room.rename("Renamed");
     await ctx.drain();
     const body = JSON.stringify(receiver.events()[0].body);
-    // The link is the credential, and the agent already supplied it to subscribe.
-    expect(body).not.toContain(d.key);
+
+    expect(body).not.toContain("?k=");
     expect(body).toContain(d.id);
   });
   it("does not retry a 410 Gone", async () => {
@@ -878,7 +908,7 @@ describe("subscription validation and isolation", () => {
     expect(env.db.event_subscriptions.has(requiredTestValue(own.result).id)).toBe(false);
     expect(env.db.event_subscriptions.has(requiredTestValue(other.result).id)).toBe(true);
   });
-  it("allows unsubscribe after the diagram capability is revoked", async () => {
+  it("allows unsubscribe after the diagram is deleted", async () => {
     const d = await newDiagram();
     await rpc("events/subscribe", subscribeParams(d.link));
     env.db.deleted.add(d.id);
@@ -901,17 +931,15 @@ describe("subscription validation and isolation", () => {
 });
 
 describe("webhook delivery lifecycle", () => {
-  // Listing creates a second valid capability, distinct from the original link.
-  // It must authorize events for exactly as long as that capability remains valid.
-  it("delivers through library capabilities and stops when that key is revoked", async () => {
-    const d = await createDiagram(env.env, "Library board", undefined, "github%3A1");
-    const page = await listDiagrams(env.env, 50, undefined, "github%3A1");
+  it("stops delivery when ownership transfers", async () => {
+    const d = await createDiagram(env.env, "Library board", undefined, "subject1");
+    const page = await listDiagrams(env.env, 50, undefined, "subject1");
     const entry = requiredTestValue(page.items.find((item) => item.id === d.id));
-    expect(entry.key).not.toBe(d.key);
+    expect(entry).not.toHaveProperty("key");
 
     const grant = await rpcGrant(
       "events/subscribe",
-      subscribeParams(shareLink("https://design.example", d.id, entry.key), {
+      subscribeParams(diagramUrl("https://design.example", entry.id), {
         name: "diagram.renamed",
       }),
     );
@@ -924,7 +952,7 @@ describe("webhook delivery lifecycle", () => {
     });
     expect(receiver.events()).toHaveLength(1);
     expect(receiver.events()[0].body.data).toMatchObject({ diagram_id: d.id, name: "Renamed" });
-    env.db.library.delete(d.id);
+    env.db.owners.set(d.id, "subject2");
     await deliverDiagramEvent(env.env, d.id, "diagram.renamed", {
       diagram_id: d.id,
       name: "Revoked",
@@ -975,15 +1003,15 @@ describe("webhook delivery lifecycle", () => {
   });
   it("stops delivery when the consent grant is revoked", async () => {
     const { room, ctx } = await watched("diagram.renamed");
-    env.kv.values.delete("grant:github%3A1:test-grant");
+    env.kv.values.delete("grant:subject1:test-grant");
     await room.rename("Disconnected");
     await ctx.drain();
     expect(receiver.events()).toHaveLength(0);
     expect(env.db.event_subscriptions.size).toBe(0);
   });
-  it("stops delivery after the capability key changes or the diagram is deleted", async () => {
+  it("stops delivery after ownership is removed or the diagram is deleted", async () => {
     const { d, room, ctx } = await watched("diagram.renamed");
-    requiredTestValue(env.db.diagrams.get(d.id)).key_hash = "rotated";
+    env.db.owners.delete(d.id);
     await room.rename("Revoked");
     await ctx.drain();
     expect(receiver.events()).toHaveLength(0);
@@ -1049,4 +1077,69 @@ describe("webhook delivery lifecycle", () => {
     await ctx.drain();
     expect(receiver.fetch).toHaveBeenCalledTimes(2); // challenge + one delivery attempt
   });
+});
+
+it("exchanges a private single-use ticket for only the selected diagram and live grant", async () => {
+  authDatabase(env.env);
+  const board = await newDiagram();
+  const other = await newDiagram();
+  const params = { name: "editor_ticket", arguments: { diagram: board.link } };
+  const denied = await rpc("tools/call", params, testPrincipal({ userId: "subject2" }));
+  expect(denied.result?.isError).toBe(true);
+  const readOnly = await rpcResponse("tools/call", params, testPrincipal({ scopes: ["mcp:read"] }));
+  expect(readOnly.status).toBe(403);
+  expect(readOnly.headers.get("www-authenticate")).toContain("insufficient_scope");
+  const reply = await rpc("tools/call", params);
+
+  const {
+    _meta: { ticket },
+  } = z.object({ _meta: z.object({ ticket: z.uuid() }) }).parse(reply.result);
+
+  expect(JSON.stringify(reply.result?.content)).not.toContain(ticket);
+  const origin = "https://design.example";
+
+  const redeem = (id: string) =>
+    worker.fetch(
+      new Request(origin + "/api/embed/" + id, {
+        method: "POST",
+        headers: { origin },
+        body: ticket,
+      }),
+      env.env,
+      testCtx(),
+    );
+
+  const db = authDatabase(env.env);
+
+  const until = z
+    .number()
+    .parse(db.prepare("SELECT ticket_until FROM editor_sessions").get()?.ticket_until);
+
+  expect(until).toBeLessThanOrEqual(Date.now() + 60000);
+  const now = vi.spyOn(Date, "now").mockReturnValue(until);
+
+  try {
+    expect((await redeem(board.id)).status).toBe(403);
+  } finally {
+    now.mockRestore();
+  }
+
+  expect((await redeem(other.id)).status).toBe(403);
+  const response = await redeem(board.id);
+  expect(response.status).toBe(204);
+  expect((await redeem(board.id)).status).toBe(403);
+  const cookie = requiredTestValue(response.headers.get("set-cookie"));
+  expect(cookie).toContain("Partitioned");
+
+  const read = (id: string) =>
+    worker.fetch(
+      new Request(origin + "/api/d/" + id, { headers: { cookie: cookie.split(";")[0] } }),
+      env.env,
+      testCtx(),
+    );
+
+  expect((await read(board.id)).status).toBe(200);
+  expect((await read(other.id)).status).toBe(401);
+  env.kv.values.delete("grant:subject1:test-grant");
+  expect((await read(board.id)).status).toBe(401);
 });

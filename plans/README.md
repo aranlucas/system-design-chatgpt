@@ -39,8 +39,8 @@ only after ~30 agent edits (003).
 
 - **ROADMAP "Now": board identity and resume.** `ROADMAP.md` makes "a returning user
   sees which board is active … and cannot silently edit a different board" the next
-  shippable slice. MCP is stateless (`docs/design.md`: every tool receives the share
-  link), so the active board lives only in the conversation. A spike should define
+  shippable slice. MCP is stateless (`docs/design.md`: every tool receives the diagram
+  URL), so the active board lives only in the conversation. A spike should define
   how the sidebar (`src/view/workspace.ts`) surfaces the active link and how tools
   echo the board name, so a wrong link is visible. It needs host validation first,
   per the roadmap.
@@ -52,7 +52,7 @@ hibernation. `route-orthogonal.ts` and the `scene.ts` geometry got a light pass 
 
 ## Findings considered and rejected
 
-- Shared-link editing without sign-in: intentional capability access (`README.md`, `docs/design.md`).
+- Diagram URLs require owner sign-in (`README.md`, `docs/design.md`).
 - Socket messages awaiting D1 interleaving out of order: once 001 lands, there is no await. Before it, the merge rule compared against live state after the await, so stale versions were rejected anyway.
 - `restore(snapshotId)` building an R2 key from the input: the prefix is fixed to this room's `snapshots/<diagramId>/`, and R2 keys are not normalized, so another room's snapshot cannot be addressed.
 - Snapshot write ordering (R2 then D1) not being atomic: already documented in `docs/improvements.md` as a known cross-store limitation.

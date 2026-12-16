@@ -11,17 +11,16 @@ export const stringRecordSchema = z.record(z.string(), z.string());
 
 export const createdSchema = z.looseObject({
   id: z.string(),
-  key: z.string(),
   name: z.string(),
   link: z.string(),
 });
 
 export const librarySchema = z.looseObject({
-  items: z.array(z.looseObject({ id: z.string(), key: z.string() })),
+  items: z.array(z.looseObject({ id: z.string() })),
 });
 
 export const diagramPageSchema = z.looseObject({
-  items: z.array(z.looseObject({ id: z.string(), key: z.string(), name: z.string() })),
+  items: z.array(z.looseObject({ id: z.string(), name: z.string() })),
   nextCursor: z.string().nullable(),
 });
 

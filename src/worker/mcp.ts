@@ -1,5 +1,5 @@
+import { editorTicket } from "./editor-access.ts";
 import { workspaceLibrarySchema } from "../shared/workspace-library.ts";
-import { requiredValue } from "../shared/required-value.ts";
 import { storedElementsSchema } from "../shared/schemas.ts";
 
 const serverCapabilities = { tools: {}, prompts: {}, resources: {}, events: {} };
@@ -29,8 +29,8 @@ import {
   parseLink,
   room,
   saveAsTemplate,
-  shareLink,
-  verifyKey,
+  diagramUrl,
+  ownedDiagram,
 } from "./store.ts";
 import { MAX_PATCH_OPS, takeBudget } from "./request-limits.ts";
 import { VIEW_URI, WORKSPACE_URI, viewHtml } from "./view.ts";
@@ -105,7 +105,7 @@ type LibraryArgs = { cursor?: string };
 
 const INSTRUCTIONS = `Collaborative Excalidraw canvas for system design. A human (and possibly an interviewer) edits the same canvas live in a browser tab.
 Workflow:
-1. Every diagram tool takes \`diagram\`: the canvas share link (…/d/<id>?k=<key>). If you don't have one, ask the user for it, or call create_diagram. Call join_session once to validate it and get an overview, then keep passing the same link.
+1. Every diagram tool takes \`diagram\`: the canvas diagram URL (…/d/<id>). If you don't have one, ask the user for it, or call create_diagram. Call join_session once to validate it and get an overview, then keep passing the same link.
 2. Read before you write: get_scene (semantic graph) and get_selection ("this"/"these" means the user's selection). Use get_screenshot when layout, freehand sketches, or visual clarity matter.
 3. Edit with apply_patch: batch related ops in one call. Address nodes by id, unique label, or a ref defined earlier in the same batch. Use placement hints instead of coordinates. Prefer add_node with a standard \`kind\` (sql_db, cache, queue, load_balancer, …) so the agent uses the same icons as the human library. An explicit shape overrides the icon. Include a short summary of the user’s requested change in apply_patch so version names reflect their feedback. Every batch also nudges all open subscribers to the changed components. Every batch is auto-snapshotted and tinted violet, so the user can undo with restore.
 4. Structure: put content inside frames (pass \`frame\`, or place relative to something already in the frame). Keep labels short; notes are sticky notes that wrap and grow to fit. Use tidy when things look cluttered; use layout only when asked to re-arrange.
@@ -211,7 +211,7 @@ const opSchema = z.discriminatedUnion("op", [
 
 const diagramArg = z
   .string()
-  .describe("the diagram's share link (…/d/<id>?k=<key>) as given by the user or create_diagram");
+  .describe("the diagram's diagram URL (…/d/<id>) as given by the user or create_diagram");
 
 const userMsg = (t: string) => ({
   messages: [{ role: "user" as const, content: { type: "text" as const, text: t } }],
@@ -250,15 +250,15 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
 
   registerEvents(server, env, principal);
 
-  /** Resolve a share link to a verified diagram. The link is the client-held handle; nothing is stored server-side. */
+  /** Resolve a diagram URL to a verified diagram. The link is the client-held handle; nothing is stored server-side. */
   async function pick(link: string) {
     const parsed = parseLink(link);
 
     if (!parsed) {
-      throw new Error("`diagram` must be the share link, e.g. https://…/d/<id>?k=<key>");
+      throw new Error("`diagram` must be the diagram URL, e.g. https://…/d/<id>");
     }
 
-    const row = await verifyKey(env, parsed.id, parsed.key);
+    const row = await ownedDiagram(env, parsed.id, principal.userId);
 
     if (!row) {
       throw new Error("invalid or revoked diagram link");
@@ -272,7 +272,7 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
     "join_session",
     {
       description:
-        "Validate a diagram share link and get an overview. Pass the same link as `diagram` to every other tool.",
+        "Validate a diagram URL and get an overview. Pass the same link as `diagram` to every other tool.",
       inputSchema: z.object({ diagram: diagramArg }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
@@ -307,7 +307,7 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
       scopeChallenge: requireScopes("mcp:read", "mcp:write"),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       description:
-        "Create a new diagram (optionally from a template), join it, and return its share link for the user to open.",
+        "Create a new diagram (optionally from a template), join it, and return its diagram URL for the user to open.",
       inputSchema: z.object({
         name: z.string().trim().min(1).max(120),
         template: z.string().optional().describe("template id from list_templates"),
@@ -315,7 +315,7 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
     },
     async ({ name, template }: CreateDiagramArgs) => {
       const d = await createDiagram(env, name, template, principal.userId);
-      const link = shareLink(origin, d.id, d.key);
+      const link = diagramUrl(origin, d.id);
 
       const data = {
         name: d.name,
@@ -393,7 +393,7 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
 
       return {
         content: [{ type: "text" as const, text: `${elements.length} elements` }],
-        structuredContent: { name: d.name, url: diagram, elements },
+        structuredContent: { name: d.name, url: diagramUrl(origin, d.id), elements },
       };
     },
   );
@@ -439,12 +439,32 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
     return {
       diagrams: page.items.map((item) => ({
         name: item.name,
-        diagram: shareLink(origin, item.id, item.key),
+        diagram: diagramUrl(origin, item.id),
       })),
       nextCursor: page.nextCursor,
     };
   }
 
+  server.registerTool(
+    "editor_ticket",
+    {
+      description: "Start an owner-only editor session for this diagram.",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      scopeChallenge: requireScopes("mcp:read", "mcp:write"),
+      inputSchema: z.object({ diagram: diagramArg }),
+      _meta: {
+        ui: { visibility: ["app"] },
+        "openai/visibility": "private",
+        "openai/widgetAccessible": true,
+      },
+    },
+    async ({ diagram }: DiagramArgs) => {
+      const selected = await pick(diagram);
+      const ticket = await editorTicket(env, selected.id, principal);
+
+      return { content: [], _meta: { ticket } };
+    },
+  );
   server.registerTool(
     "open_canvas",
     {
@@ -467,9 +487,9 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
       let activeName: string | undefined;
 
       if (diagram) {
-        activeName = (await pick(diagram)).name;
-        const parsed = requiredValue(parseLink(diagram), "parseLink(diagram)");
-        activeDiagram = shareLink(origin, parsed.id, parsed.key);
+        const selected = await pick(diagram);
+        activeName = selected.name;
+        activeDiagram = diagramUrl(origin, selected.id);
       }
 
       const structuredContent: z.output<typeof workspaceLibrarySchema> = await library(cursor);

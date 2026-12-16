@@ -26,12 +26,11 @@ trade-offs against the system design rubric.
 
 ## A session
 
-1. Sign in with GitHub and start a blank diagram or an interview, web-service,
+1. Sign in with shared auth and start a blank diagram or an interview, web-service,
    URL-shortener, or realtime chat template.
-2. Share the board link with your interviewer. Anyone with the link can edit;
-   collaborators do not need to sign in.
-3. Connect your agent to the deployment's `/mcp` endpoint, approve GitHub OAuth,
-   and say “join” with the share link.
+2. Open your board at `/d/<id>`. Only the signed-in owner can view or edit it.
+3. Connect your agent to the deployment's `/mcp` endpoint, approve shared auth,
+   and say “join” with your diagram URL.
 4. Ask “add a cache in front of the database,” select the write path, then ask
    “what breaks at 10× traffic?” Agent edits appear on the shared canvas.
 5. Save checkpoints during the discussion. **Versions** can restore an earlier
@@ -52,7 +51,7 @@ trade-offs against the system design rubric.
 
 ## Get started
 
-See [setup](docs/setup.md) for local development, Cloudflare resources, GitHub OAuth,
+See [setup](docs/setup.md) for local development, Cloudflare resources, shared auth,
 and MCP client connection commands. This repository contains configured resource
 IDs: provision your own resources and replace those IDs for a separate deployment.
 
@@ -64,10 +63,10 @@ publishing preparation.
 
 ## Status and limits
 
-A share link is an editing credential. GitHub sign-in protects creation, private
-libraries, saved templates, and owner-only deletion; it does not make a shared board
-invitation-only. Owners can permanently erase a board, but previously saved template
-copies remain independent.
+Share links stop working as access credentials. Anyone who used one needs a
+shared-auth account from the operator. Old bookmarks prompt for sign-in and open
+only for the mapped owner. An account alone grants no access to someone else's
+board. Owners can permanently erase a board. Saved template copies remain independent.
 
 Screenshots, Mermaid conversion, and focus/point need an open canvas tab. The inline
 preview renders images and embeds as placeholders. MCP Events are best-effort with no

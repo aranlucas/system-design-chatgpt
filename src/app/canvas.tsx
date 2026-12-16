@@ -34,7 +34,6 @@ const snapshotsSchema = z.array(
 
 interface CanvasProps {
   id: string;
-  k: string;
 }
 
 const renameResultSchema = z.object({ name: z.string() });
@@ -48,13 +47,11 @@ interface SharePanelProps {
 interface RenamePanelProps {
   name: string;
   id: string;
-  diagramKey: string;
   onRenamed: (name: string) => void;
 }
 
 interface VersionsPanelProps {
   id: string;
-  k: string;
   flash: (m: string) => void;
 }
 
@@ -143,7 +140,6 @@ function useEmbeddedCanvas(api: ExcalidrawImperativeAPI | null) {
 async function tidyDiagram(
   editor: ExcalidrawImperativeAPI | null,
   id: string,
-  k: string,
   flash: (message: string) => void,
 ) {
   // With a selection, tidy only the frames it touches (null = the top level).
@@ -157,7 +153,7 @@ async function tidyDiagram(
     ),
   ];
 
-  const r = await fetch(`/api/d/${id}/tidy?k=${encodeURIComponent(k)}`, {
+  const r = await fetch(`/api/d/${id}/tidy`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ frames }),
@@ -182,7 +178,7 @@ async function tidyDiagram(
   );
 }
 
-export function Canvas({ id, k }: CanvasProps) {
+export function Canvas({ id }: CanvasProps) {
   const {
     api,
     setApi,
@@ -195,7 +191,7 @@ export function Canvas({ id, k }: CanvasProps) {
     scheduleSend,
     onPointerUpdate,
     flash,
-  } = useCanvasRoom(id, k);
+  } = useCanvasRoom(id);
 
   const { embeddedOrigin, openAllDiagrams, attachSelection } = useEmbeddedCanvas(api);
   const libraryRequested = useRef(false);
@@ -225,8 +221,8 @@ export function Canvas({ id, k }: CanvasProps) {
 
   const openRename = () => api?.toggleSidebar({ name: "rename", force: true });
 
-  const tidy = () => tidyDiagram(api, id, k, flash);
-  const shareLink = linkFor(id, k);
+  const tidy = () => tidyDiagram(api, id, flash);
+  const diagramLink = linkFor(id);
 
   const copy = (text: string, what: string) => {
     navigator.clipboard
@@ -281,7 +277,7 @@ export function Canvas({ id, k }: CanvasProps) {
               Tidy layout
             </MainMenu.Item>
             <MainMenu.Item onSelect={() => open("versions")}>Versions</MainMenu.Item>
-            <MainMenu.Item onSelect={() => open("share")}>Share &amp; connect agent</MainMenu.Item>
+            <MainMenu.Item onSelect={() => open("share")}>Connect agent</MainMenu.Item>
             {embeddedOrigin && (
               <MainMenu.Item onSelect={attachSelection}>Use selection in chat</MainMenu.Item>
             )}
@@ -321,10 +317,10 @@ export function Canvas({ id, k }: CanvasProps) {
               perform: () => open("versions"),
             },
             {
-              label: "Share & connect agent",
+              label: "Connect agent",
               category: "App",
               icon: shareIcon,
-              keywords: ["link", "mcp", "invite"],
+              keywords: ["link", "mcp", "agent"],
               perform: () => open("share"),
             },
             {
@@ -396,10 +392,9 @@ export function Canvas({ id, k }: CanvasProps) {
           <RenamePanel
             name={name}
             id={id}
-            diagramKey={k}
             onRenamed={(newName) => {
               setName(newName);
-              remember({ id, key: k, name: newName });
+              remember({ id, name: newName });
               api?.toggleSidebar({ name: "rename", force: false });
               flash("Diagram renamed");
             }}
@@ -416,15 +411,15 @@ export function Canvas({ id, k }: CanvasProps) {
             <Sidebar.TabTrigger tab="versions" title="Versions">
               {historyIcon}
             </Sidebar.TabTrigger>
-            <Sidebar.TabTrigger tab="share" title="Share & connect">
+            <Sidebar.TabTrigger tab="share" title="Connect">
               {shareIcon}
             </Sidebar.TabTrigger>
           </DefaultSidebar.TabTriggers>
           <Sidebar.Tab tab="versions">
-            <VersionsPanel id={id} k={k} flash={flash} />
+            <VersionsPanel id={id} flash={flash} />
           </Sidebar.Tab>
           <Sidebar.Tab tab="share">
-            <SharePanel link={shareLink} copy={copy} onName={() => sendPresence(true)} />
+            <SharePanel link={diagramLink} copy={copy} onName={() => sendPresence(true)} />
           </Sidebar.Tab>
         </DefaultSidebar>
       </Excalidraw>
@@ -437,8 +432,8 @@ function SharePanel({ link, copy, onName }: SharePanelProps) {
 
   return (
     <div className="sd-panel">
-      <h3>Share &amp; connect</h3>
-      <p className="muted">Edit link: anyone with it can edit (give it to your interviewer).</p>
+      <h3>Connect</h3>
+      <p className="muted">Only the signed-in owner can open this diagram URL.</p>
       <div className="row">
         <code className="cmd">{link}</code>
         <button type="button" onClick={() => copy(link, "Link")}>
@@ -478,14 +473,14 @@ function SharePanel({ link, copy, onName }: SharePanelProps) {
   );
 }
 
-function RenamePanel({ name, id, diagramKey, onRenamed }: RenamePanelProps) {
+function RenamePanel({ name, id, onRenamed }: RenamePanelProps) {
   const queryClient = useQueryClient();
   const [editedName, setEditedName] = useState<string | null>(null);
   const draft = editedName ?? name;
 
   const rename = useMutation({
     mutationFn: async (newName: string) => {
-      const response = await fetch(`/api/d/${id}/rename?k=${encodeURIComponent(diagramKey)}`, {
+      const response = await fetch(`/api/d/${id}/rename`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ name: newName }),
@@ -588,22 +583,22 @@ type VersionPayload = { name: string } | { snapshotId: string };
 
 type VersionChange = { path: string; body: VersionPayload };
 
-function VersionsPanel({ id, k, flash }: VersionsPanelProps) {
+function VersionsPanel({ id, flash }: VersionsPanelProps) {
   const queryClient = useQueryClient();
   const [label, setLabel] = useState("");
-  const q = `?k=${encodeURIComponent(k)}`;
-  const queryKey = ["snapshots", id, k];
+
+  const queryKey = ["snapshots", id];
 
   const snapshots = useQuery({
     queryKey,
-    queryFn: ({ signal }) => getJson<Snapshot[]>(`/api/d/${id}/snapshots${q}`, signal, isSnapshots),
+    queryFn: ({ signal }) => getJson<Snapshot[]>(`/api/d/${id}/snapshots`, signal, isSnapshots),
   });
 
   const snaps = snapshots.data;
 
   const mutation = useMutation({
     mutationFn: async ({ path, body }: VersionChange) => {
-      const response = await fetch(`/api/d/${id}${path}${q}`, {
+      const response = await fetch(`/api/d/${id}${path}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),

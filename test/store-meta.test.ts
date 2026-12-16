@@ -1,27 +1,26 @@
-// Capability link parsing and the component catalog.
+// Diagram URL parsing and the component catalog.
 import { describe, expect, it } from "vitest";
 import { parseLink } from "@/worker/store.ts";
 import { COMPONENTS, componentByKind } from "@/shared/components.ts";
 
 describe("parseLink", () => {
-  it("parses full share links", () => {
+  it("parses old bookmarks without their keys", () => {
     expect(parseLink("https://foo.workers.dev/d/abcDEFGH?k=key-123_456")).toEqual({
       id: "abcDEFGH",
-      key: "key-123_456",
     });
   });
 
-  it("parses paths, bare pairs and links with extra params", () => {
-    expect(parseLink("/d/abcDEFGH?k=secret1")).toEqual({ id: "abcDEFGH", key: "secret1" });
-    expect(parseLink("abcDEFGH?k=secret1")).toEqual({ id: "abcDEFGH", key: "secret1" });
-    expect(parseLink("/d/abcDEFGH?foo=1&k=secret1")).toEqual({ id: "abcDEFGH", key: "secret1" });
+  it("parses paths, links with extra params", () => {
+    expect(parseLink("/d/abcDEFGH?k=secret1")).toEqual({ id: "abcDEFGH" });
+    expect(parseLink("abcDEFGH?k=secret1")).toBeNull();
+    expect(parseLink("/d/abcDEFGH?foo=1&k=secret1")).toEqual({ id: "abcDEFGH" });
   });
 
-  it("rejects garbage, short ids and missing keys", () => {
+  it("rejects garbage and short ids and accepts plain paths", () => {
     expect(parseLink("hello")).toBeNull();
     expect(parseLink("abc?k=secret1")).toBeNull();
-    expect(parseLink("/d/abcDEFGH")).toBeNull();
-    expect(parseLink("/d/abcDEFGH?k=")).toBeNull();
+    expect(parseLink("/d/abcDEFGH")).toEqual({ id: "abcDEFGH" });
+    expect(parseLink("/d/abcDEFGH?k=")).toEqual({ id: "abcDEFGH" });
   });
 });
 

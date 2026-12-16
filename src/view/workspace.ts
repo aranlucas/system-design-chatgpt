@@ -100,9 +100,24 @@ async function publishContext(selectedElementIds: string[] = []) {
   return true;
 }
 
-function openDiagram(diagram: string, name?: string) {
+async function openDiagram(diagram: string, name?: string) {
   const url = embeddedCanvasUrl(diagram, origin, location.origin);
-  navigationVersion++;
+  diagram = origin + new URL(url).pathname;
+  const version = ++navigationVersion;
+  const result = await app.callServerTool({ name: "editor_ticket", arguments: { diagram } });
+
+  if (version !== navigationVersion) {
+    return;
+  }
+
+  if (result.isError) {
+    throw new TypeError("Reauthorize ChatGPT with read and write access to open the editor.");
+  }
+
+  const {
+    _meta: { ticket },
+  } = z.object({ _meta: z.object({ ticket: z.uuid() }) }).parse(result);
+
   activeName =
     name ??
     Array.from(select.options).find((option) => option.value === diagram)?.text ??
@@ -110,7 +125,14 @@ function openDiagram(diagram: string, name?: string) {
   addDiagram({ diagram, name: activeName });
   activeDiagram = diagram;
   editorReady = false;
-  frame.src = url;
+  frame.src =
+    origin +
+    "/embed.html#" +
+    new URLSearchParams({
+      ticket,
+      id: new URL(url).pathname.slice(3),
+      host_origin: location.origin,
+    }).toString();
   frame.hidden = false;
   empty.hidden = true;
   library.hidden = false;
@@ -158,7 +180,7 @@ function receiveLibrary(result: WorkspaceResult, append = false) {
   more.hidden = !cursor;
 
   if (page.activeDiagram) {
-    openDiagram(page.activeDiagram, page.activeName);
+    void openDiagram(page.activeDiagram, page.activeName).catch(errorMessage);
   } else if (activeDiagram) {
     addDiagram({ diagram: activeDiagram, name: activeName });
     select.value = activeDiagram;
@@ -190,7 +212,7 @@ async function loadLibrary(append = false) {
 
 async function joinDiagram(diagram: string) {
   // Check the origin before any tool call or iframe navigation.
-  embeddedCanvasUrl(diagram, origin, location.origin);
+  diagram = origin + new URL(embeddedCanvasUrl(diagram, origin, location.origin)).pathname;
   const version = ++navigationVersion;
   const result = await app.callServerTool({ name: "join_session", arguments: { diagram } });
 
@@ -212,7 +234,7 @@ async function joinDiagram(diagram: string) {
 
   const data = parsed.data;
   addDiagram({ name: data.diagram, diagram });
-  openDiagram(diagram);
+  await openDiagram(diagram);
 }
 
 function applyDeepLink() {
@@ -273,11 +295,7 @@ app.onhostcontextchanged = applyContext;
 
 select.addEventListener("change", () => {
   if (select.value) {
-    try {
-      openDiagram(select.value);
-    } catch (error) {
-      errorMessage(error);
-    }
+    void openDiagram(select.value).catch(errorMessage);
   }
 });
 
@@ -294,7 +312,7 @@ function showLibrary() {
   empty.hidden = false;
   library.hidden = true;
   select.value = "";
-  status.textContent = "Choose a diagram or open a shared link.";
+  status.textContent = "Choose a diagram or enter your diagram URL.";
   void publishContext().catch(errorMessage);
 }
 

@@ -1,13 +1,16 @@
+import { getOAuthApi, OAuthProvider } from "@cloudflare/workers-oauth-provider";
+import { eventAuthorizationActive } from "@/worker/oauth.ts";
+import { session } from "@test/helpers/auth.ts";
+
 import { promiseResult } from "@/shared/promise-result.ts";
 import { requiredTestValue } from "@test/helpers/required-test-value.ts";
 import type { JsonInput } from "@test/helpers/response-schemas.ts";
 import { z } from "zod";
 import { jsonObjectSchema, rpcResultSchema, tokensSchema } from "@test/helpers/response-schemas.ts";
-// Exercise the real OAuth provider; only KV and GitHub's HTTP APIs are faked.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "@/worker/index.ts";
 import { deliverDiagramEvent } from "@/worker/events.ts";
-import { createDiagram, shareLink } from "@/worker/store.ts";
+import { createDiagram, diagramUrl } from "@/worker/store.ts";
 import { makeEnv, testCtx, type TestEnv } from "@test/helpers/fakes.ts";
 
 const ORIGIN = "https://design.example";
@@ -35,56 +38,27 @@ type RpcResult = {
 
 let env: TestEnv;
 
-type GithubFetch = (input: string | URL, init?: RequestInit) => Promise<Response>;
+let browser: string;
 
-let github: ReturnType<typeof vi.fn<GithubFetch>>;
+type ExternalFetch = (input: string | URL, init?: RequestInit) => Promise<Response>;
+
+let external: ReturnType<typeof vi.fn<ExternalFetch>>;
 
 beforeEach(() => {
   env = makeEnv();
-  env.env.GITHUB_CLIENT_ID = "github-client";
-  env.env.GITHUB_CLIENT_SECRET = "github-secret";
+  browser = session(env.env, "subject123");
   vi.stubGlobal("Cloudflare", { compatibilityFlags: { global_fetch_strictly_public: true } });
-  github = vi.fn((input: string | URL) => {
+  external = vi.fn((input: string | URL) => {
     return promiseResult(() => {
-      if (String(input) === "https://github.com/login/oauth/access_token") {
-        return Response.json({ access_token: "upstream-github-token" });
-      }
-
-      if (String(input) === "https://api.github.com/user") {
-        return Response.json({ id: 123, login: "tester", name: "Test User" });
-      }
-
       throw new Error(`Unexpected external request: ${String(input)}`);
     });
   });
-  vi.stubGlobal("fetch", github);
+  vi.stubGlobal("fetch", external);
 });
 
-function expectGithubRequestPolicy() {
-  const tokenRequests = github.mock.calls.filter(
-    ([input]) => String(input) === "https://github.com/login/oauth/access_token",
-  );
-
-  for (const [, init] of tokenRequests) {
-    expect(init?.redirect).toBe("manual");
-  }
-
-  const userRequests = github.mock.calls.filter(
-    ([input]) => String(input) === "https://api.github.com/user",
-  );
-
-  for (const [, init] of userRequests) {
-    expect(new Headers(init?.headers).get("user-agent")).toBe("system-design-chatgpt");
-  }
-}
-
 afterEach(() => {
-  try {
-    expectGithubRequestPolicy();
-  } finally {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-  }
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 function call(path: string, init?: RequestInit) {
@@ -115,7 +89,7 @@ async function client(): Promise<string> {
   return registered.client_id;
 }
 
-async function consent(scope = "mcp:read mcp:write") {
+async function authorizationRequest(scope: string) {
   const clientId = await client();
   const verifier = crypto.randomUUID() + crypto.randomUUID();
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
@@ -136,16 +110,21 @@ async function consent(scope = "mcp:read mcp:write") {
     state: "client-state",
   });
 
-  const page = await call(`/authorize?${query.toString()}`);
+  return { clientId, verifier, path: `/authorize?${query.toString()}` };
+}
+
+async function consent(scope = "mcp:read mcp:write") {
+  const { clientId, verifier, path } = await authorizationRequest(scope);
+  const page = await call(path, { headers: { cookie: browser } });
   expect(page.status).toBe(200);
   expect(page.headers.get("content-security-policy")).toContain("frame-ancestors");
   const html = await page.text();
   const handle = requiredTestValue(/name="handle" value="([^"]+)"/.exec(html))[1];
 
-  return { clientId, verifier, handle, cookie: cookies(page), html };
+  return { clientId, verifier, handle, cookie: browser + "; " + cookies(page), html };
 }
 
-async function githubCallback(scope = "mcp:read mcp:write") {
+async function approve(scope = "mcp:read mcp:write") {
   const started = await consent(scope);
   const form = new URLSearchParams({ handle: started.handle, decision: "allow" });
 
@@ -160,21 +139,12 @@ async function githubCallback(scope = "mcp:read mcp:write") {
   });
 
   expect(approved.status).toBe(302);
-  const githubUrl = new URL(requiredTestValue(approved.headers.get("location")));
-  expect(githubUrl.hostname).toBe("github.com");
-  expect(githubUrl.searchParams.get("code_challenge_method")).toBe("S256");
-  expect(githubUrl.searchParams.get("scope")).toBe("");
 
-  const callback = await call(
-    `/github/callback?${new URLSearchParams({ state: requiredTestValue(githubUrl.searchParams.get("state")), code: "github-code" }).toString()}`,
-    { headers: { cookie: cookies(approved) } },
-  );
-
-  return { clientId: started.clientId, verifier: started.verifier, callback };
+  return { clientId: started.clientId, verifier: started.verifier, callback: approved };
 }
 
 async function authorize(scope?: string): Promise<Authorization> {
-  const authorization = await githubCallback(scope);
+  const authorization = await approve(scope);
   const { callback } = authorization;
   expect(callback.status).toBe(302);
   const redirected = new URL(requiredTestValue(callback.headers.get("location")));
@@ -296,34 +266,32 @@ describe("OAuth authorization", () => {
     expect(issuerMetadata.grant_types_supported).toContain("refresh_token");
   });
 
-  it("challenges rejected bearer tokens without contacting GitHub", async () => {
+  it("challenges rejected bearer tokens without contacting shared auth", async () => {
     const response = await rpc("invalid-token", "events/list");
     expect(response.status).toBe(401);
     const challenge = response.headers.get("www-authenticate");
     expect(challenge).toContain('error="invalid_token"');
     expect(challenge).toContain(`resource_metadata="${METADATA}"`);
     expect(challenge).toContain('scope="mcp:read"');
-    expect(github).not.toHaveBeenCalled();
+    expect(external).not.toHaveBeenCalled();
   });
 
-  it("completes consent, GitHub PKCE, token exchange and authenticated event discovery", async () => {
+  it("completes consent, MCP PKCE, token exchange and authenticated event discovery", async () => {
     const { tokens: issued } = await tokens();
 
-    expect(issued.access_token).not.toBe("upstream-github-token");
-    expect(issued.access_token.startsWith("github%3A123:")).toBe(true);
+    expect(issued.access_token.startsWith("subject123:")).toBe(true);
     const response = await rpc(issued.access_token, "events/list");
     expect(response.status).toBe(200);
     expect((await rpcBody(response)).result?.events).toHaveLength(3);
-    expect(JSON.stringify([...env.kv.values.values()])).not.toContain("upstream-github-token");
     const discovery = await rpc(issued.access_token, "server/discover");
     expect((await rpcBody(discovery)).result?.capabilities?.events).toEqual({});
   });
   it("stops persisted webhook subscriptions after a real OAuth grant revocation", async () => {
     const { auth, tokens: issued } = await tokens();
-    const diagram = await createDiagram(env.env, "Watched");
+    const diagram = await createDiagram(env.env, "Watched", undefined, "subject123");
     const deliveries: string[] = [];
-    const upstream = requiredTestValue(github.getMockImplementation());
-    github.mockImplementation((input: string | URL, init?: RequestInit) => {
+    const upstream = requiredTestValue(external.getMockImplementation());
+    external.mockImplementation((input: string | URL, init?: RequestInit) => {
       return promiseResult(() => {
         const url = new URL(input);
 
@@ -349,7 +317,7 @@ describe("OAuth authorization", () => {
 
     const subscription = await rpc(issued.access_token, "events/subscribe", {
       name: "diagram.renamed",
-      arguments: { diagram: shareLink(ORIGIN, diagram.id, diagram.key) },
+      arguments: { diagram: diagramUrl(ORIGIN, diagram.id) },
       delivery: {
         mode: "webhook",
         url: "https://receiver.example.com/events",
@@ -462,33 +430,32 @@ describe("OAuth authorization", () => {
     const rejected = await rpc(replacement.access_token, "events/list");
     expect(rejected.status).toBe(401);
     expect(rejected.headers.get("www-authenticate")).toContain('error="invalid_token"');
-    expect(github).toHaveBeenCalledTimes(2);
   });
 
-  it("reports a GitHub code exchange failure on the interactive callback", async () => {
-    github.mockResolvedValueOnce(Response.json({ error: "bad_verification_code" }));
-    const { callback } = await githubCallback();
-    expect(callback.status).toBe(502);
-    expect(await callback.text()).toContain("GitHub rejected the code exchange");
-    expect(callback.headers.get("location")).toBeNull();
-    expect(callback.headers.get("www-authenticate")).toBeNull();
-    expect(github).toHaveBeenCalledTimes(1);
+  it("rejects approval after switching accounts in the same browser", async () => {
+    const started = await consent();
+    const other = session(env.env, "subject456");
+
+    const response = await call("/authorize", {
+      method: "POST",
+      headers: { cookie: started.cookie.replace(browser, other) },
+      body: new URLSearchParams({
+        handle: started.handle,
+        decision: "allow",
+        scope: "mcp:read",
+      }),
+    });
+
+    expect(response.status).toBe(403);
+    expect(response.headers.has("location")).toBe(false);
   });
 
-  it("reports a GitHub profile failure on the interactive callback", async () => {
-    github.mockResolvedValueOnce(Response.json({ access_token: "upstream-github-token" }));
-    github.mockResolvedValueOnce(new Response(null, { status: 401 }));
-    const { callback } = await githubCallback();
-    expect(callback.status).toBe(502);
-    expect(await callback.text()).toContain("Could not read your GitHub profile");
-    expect(callback.headers.get("location")).toBeNull();
-    expect(callback.headers.get("www-authenticate")).toBeNull();
-  });
   it("rejects a consent POST without its browser binding cookie", async () => {
     const started = await consent();
 
     const response = await call("/authorize", {
       method: "POST",
+      headers: { cookie: browser },
       body: new URLSearchParams({
         handle: started.handle,
         decision: "allow",
@@ -497,9 +464,9 @@ describe("OAuth authorization", () => {
     });
 
     expect(response.status).toBe(400);
-    expect(github).not.toHaveBeenCalled();
+    expect(external).not.toHaveBeenCalled();
   });
-  it("denies consent without contacting GitHub", async () => {
+  it("denies consent without contacting shared auth", async () => {
     const started = await consent();
 
     const response = await call("/authorize", {
@@ -512,12 +479,75 @@ describe("OAuth authorization", () => {
     expect(
       new URL(requiredTestValue(response.headers.get("location"))).searchParams.get("error"),
     ).toBe("access_denied");
-    expect(github).not.toHaveBeenCalled();
+    expect(external).not.toHaveBeenCalled();
   });
-  it("rejects forged upstream state and unsupported route methods", async () => {
-    expect((await call("/github/callback?state=forged&code=attacker")).status).toBe(400);
-    expect((await call("/github/callback", { method: "POST" })).status).toBe(405);
+  it("rejects signed-out consent and unsupported route methods", async () => {
+    expect((await call("/authorize", { method: "POST" })).status).toBe(401);
+
     expect((await call("/authorize", { method: "PUT" })).status).toBe(405);
-    expect(github).not.toHaveBeenCalled();
+    expect(external).not.toHaveBeenCalled();
   });
+});
+
+it("rejects genuine legacy access and refresh tokens and stops legacy webhook delivery", async () => {
+  const handler = { fetch: () => new Response(null, { status: 404 }) };
+
+  const options = {
+    apiRoute: "/mcp",
+    apiHandler: handler,
+    defaultHandler: handler,
+    authorizeEndpoint: "/authorize",
+    tokenEndpoint: "/oauth/token",
+    clientRegistrationEndpoint: "/oauth/register",
+    scopesSupported: ["mcp:read", "mcp:write"],
+    resourceMetadata: { resource: RESOURCE, authorization_servers: [ORIGIN] },
+  };
+
+  const legacy = new OAuthProvider<Env>(options);
+  const { clientId, path, verifier } = await authorizationRequest("mcp:read");
+  const api = getOAuthApi(options, env.env);
+  const request = await api.parseAuthRequest(new Request(ORIGIN + path));
+  const userId = "github%3A123";
+  const props = { authorizationId: "legacy" };
+
+  const { redirectTo } = await api.completeAuthorization({
+    request,
+    userId,
+    scope: request.scope,
+    metadata: props,
+    props,
+  });
+
+  const code = requiredTestValue(new URL(redirectTo).searchParams.get("code"));
+
+  const response = await legacy.fetch(
+    new Request(ORIGIN + "/oauth/token", {
+      method: "POST",
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: clientId,
+        redirect_uri: REDIRECT,
+        code,
+        code_verifier: verifier,
+        resource: RESOURCE,
+      }),
+    }),
+    env.env,
+    testCtx(),
+  );
+
+  const issued = tokensSchema.parse(await response.json());
+  expect((await rpc(issued.access_token, "events/list")).status).toBe(401);
+
+  const refresh = await call("/oauth/token", {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: issued.refresh_token,
+      client_id: clientId,
+    }),
+  });
+
+  expect(await refresh.json()).toMatchObject({ error: "invalid_grant" });
+  expect(await eventAuthorizationActive(env.env, userId, "legacy", RESOURCE)).toBe(false);
 });

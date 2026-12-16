@@ -1,3 +1,5 @@
+import { session } from "@test/helpers/auth.ts";
+
 import { z } from "zod";
 import { promiseResult } from "@/shared/promise-result.ts";
 import { requiredTestValue } from "@test/helpers/required-test-value.ts";
@@ -19,12 +21,10 @@ import worker from "@/worker/index.ts";
 import { createDiagram } from "@/worker/store.ts";
 import { makeEnv, testCtx, type TestEnv } from "@test/helpers/fakes.ts";
 
+const sessions = new WeakMap<TestEnv, string>();
+
 function req(path: string, init?: RequestInit): Request {
   const headers = new Headers(init?.headers);
-
-  if (!headers.has("Cookie")) {
-    headers.set("Cookie", "sdc-session=11111111-1111-1111-1111-111111111111");
-  }
 
   if (!headers.has("Origin")) {
     headers.set("Origin", "http://localhost");
@@ -35,6 +35,17 @@ function req(path: string, init?: RequestInit): Request {
 
 /** The Worker's default export, with the execution context the runtime always passes. */
 function call(env: TestEnv, request: Request) {
+  if (!request.headers.has("Cookie") && !new URL(request.url).pathname.startsWith("/authorize")) {
+    let cookie = sessions.get(env);
+
+    if (!cookie) {
+      cookie = session(env.env, "subject1", false);
+      sessions.set(env, cookie);
+    }
+
+    request.headers.set("Cookie", cookie);
+  }
+
   return worker.fetch(request, env.env, testCtx());
 }
 
@@ -52,9 +63,9 @@ function post(env: TestEnv, path: string, payload: JsonInput) {
 }
 
 /** Response bodies the API returns. */
-type Created = { id: string; key: string; name: string; link: string };
+type Created = { id: string; name: string; link: string };
 
-type ListedDiagram = { id: string; key: string; name: string };
+type ListedDiagram = { id: string; name: string };
 
 type DiagramPage = { items: ListedDiagram[]; nextCursor: string | null };
 
@@ -106,8 +117,8 @@ describe("diagrams API", () => {
     const old = await create(env, "Existing board");
     requiredTestValue(env.db.diagrams.get(old.id)).created_at = 1;
     // MCP uses the same createDiagram function, without any browser registration.
-    const agent = await createDiagram(env.env, "Agent board", undefined, "github%3A1");
-    await post(env, `/api/d/${old.id}/template?k=${old.key}`, { name: "Template" });
+    const agent = await createDiagram(env.env, "Agent board", undefined, "subject1");
+    await post(env, `/api/d/${old.id}/template`, { name: "Template" });
     const response = await call(env, req("/api/diagrams"));
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
@@ -116,15 +127,15 @@ describe("diagrams API", () => {
     expect(listed.map((d) => d.id)).toEqual([agent.id, old.id]);
 
     const opened = await Promise.all(
-      listed.map((d) => promiseResult(() => call(env, req(`/api/d/${d.id}?k=${d.key}`)))),
+      listed.map((d) => promiseResult(() => call(env, req(`/api/d/${d.id}`)))),
     );
 
     expect(opened.map((result) => result.status)).toEqual([200, 200]);
-    expect((await call(env, req(`/api/d/${old.id}?k=${old.key}`))).status).toBe(200);
-    expect((await call(env, req(`/api/d/${old.id}?k=${listed[0].key}`))).status).toBe(403);
+    expect((await call(env, req(`/api/d/${old.id}`))).status).toBe(200);
+    expect(listed[0]).not.toHaveProperty("key");
     const again = await call(env, req("/api/diagrams"));
     expect(await again.json()).toEqual(page);
-    await post(env, `/api/d/${agent.id}/rename?k=${listed[0].key}`, { name: "Renamed" });
+    await post(env, `/api/d/${agent.id}/rename`, { name: "Renamed" });
     const updated = await call(env, req("/api/diagrams"));
     const updatedPage = diagramPageSchema.parse(await updated.json());
     expect(updatedPage.items.some((item) => item.name === "Renamed")).toBe(true);
@@ -159,10 +170,10 @@ describe("diagrams API", () => {
     ) satisfies DiagramPage;
 
     expect(first.items.map((d) => d.id)).toEqual(expected.slice(0, 2));
-    expect(env.db.library.size).toBe(2); // Backfill is bounded to the requested page.
+    expect(env.db.library.size).toBe(0); // Listing must never mint new credentials.
     await create(env, "Newer during pagination");
     const last = first.items[1];
-    const removed = await call(env, req(`/api/d/${last.id}?k=${last.key}`, { method: "DELETE" }));
+    const removed = await call(env, req(`/api/d/${last.id}`, { method: "DELETE" }));
     expect(removed.status).toBe(204);
 
     const second = diagramPageSchema.parse(
@@ -223,13 +234,8 @@ describe("diagrams API", () => {
       await (await call(env, req("/api/diagrams"))).json(),
     ) satisfies DiagramPage;
 
-    const libraryKey = requiredTestValue(page.items.find((d) => d.id === target.id)).key;
-    expect((await call(env, req(`/api/d/${target.id}?k=wrong`, { method: "DELETE" }))).status).toBe(
-      403,
-    );
-    expect(
-      (await call(env, req(`/api/d/${target.id}?k=${libraryKey}`, { method: "DELETE" }))).status,
-    ).toBe(204);
+    expect(page.items.find((d) => d.id === target.id)).not.toHaveProperty("key");
+    expect((await call(env, req(`/api/d/${target.id}`, { method: "DELETE" }))).status).toBe(204);
 
     const result = diagramPageSchema.parse(
       await (await call(env, req("/api/diagrams"))).json(),
@@ -238,32 +244,33 @@ describe("diagrams API", () => {
     expect(result.items.map((d) => d.id)).toEqual([keep.id]);
 
     const blocked = await Promise.all(
-      [target.key, libraryKey].map((key) =>
+      ["old", "library"].map((key) =>
         promiseResult(() => call(env, req(`/api/d/${target.id}?k=${key}`))),
       ),
     );
 
     expect(blocked.map((res) => res.status)).toEqual([403, 403]);
-    expect((await call(env, req(`/api/d/${keep.id}?k=${keep.key}`))).status).toBe(200);
+    expect((await call(env, req(`/api/d/${keep.id}`))).status).toBe(200);
   });
 
-  it("creates a diagram and serves its capability link", async () => {
+  it("creates a diagram and serves its normal URL", async () => {
     const env = makeEnv();
     const d = await create(env, "HLD");
     expect(d.name).toBe("HLD");
     expect(d.id).toMatch(/^[A-Za-z0-9]{21}$/);
-    expect(d.key).toMatch(/^[A-Za-z0-9_-]{42}$/);
-    expect(d.link).toBe(`http://localhost/d/${d.id}?k=${d.key}`);
+    expect(d).not.toHaveProperty("key");
+    expect(d.link).toBe(`http://localhost/d/${d.id}`);
 
-    const ok = await call(env, req(`/api/d/${d.id}?k=${d.key}`));
+    const ok = await call(env, req(`/api/d/${d.id}`));
     expect(ok.status).toBe(200);
     expect(await body(ok)).toMatchObject({ id: d.id, name: "HLD" });
   });
 
-  it("rejects missing or wrong keys with 403", async () => {
+  it("rejects non-owners with or without a key", async () => {
     const env = makeEnv();
     const d = await create(env, "HLD");
-    const paths = [`/api/d/${d.id}`, `/api/d/${d.id}?k=wrong`, `/api/d/unknown-id?k=${d.key}`];
+    sessions.set(env, session(env.env, "subject2", false));
+    const paths = [`/api/d/${d.id}`, `/api/d/${d.id}?k=wrong`, `/api/d/unknown-id`];
 
     const results = await Promise.all(
       paths.map((path) => promiseResult(() => call(env, req(path)))),
@@ -277,9 +284,9 @@ describe("diagrams API", () => {
   it("renames through D1 and the room together", async () => {
     const env = makeEnv();
     const d = await create(env, "Old");
-    const res = await post(env, `/api/d/${d.id}/rename?k=${d.key}`, { name: "  New  " });
+    const res = await post(env, `/api/d/${d.id}/rename`, { name: "  New  " });
     expect(res.status).toBe(200);
-    const got = await call(env, req(`/api/d/${d.id}?k=${d.key}`));
+    const got = await call(env, req(`/api/d/${d.id}`));
     expect(await body(got)).toMatchObject({ name: "New" });
     expect((await requiredTestValue(env.rooms.get(d.id)).info()).name).toBe("New");
   });
@@ -289,16 +296,14 @@ describe("diagrams API", () => {
     const d = await create(env, "Original");
 
     const responses = await Promise.all(
-      ["  ", 42, "x".repeat(121)].map((name) =>
-        post(env, `/api/d/${d.id}/rename?k=${d.key}`, { name }),
-      ),
+      ["  ", 42, "x".repeat(121)].map((name) => post(env, `/api/d/${d.id}/rename`, { name })),
     );
 
     for (const response of responses) {
       expect(response.status).toBe(400);
     }
 
-    const response = await call(env, req(`/api/d/${d.id}?k=${d.key}`));
+    const response = await call(env, req(`/api/d/${d.id}`));
     expect(await body(response)).toMatchObject({ name: "Original" });
   });
 
@@ -313,7 +318,7 @@ describe("diagrams API", () => {
   it("creates from a saved template via the seed path", async () => {
     const env = makeEnv();
     const src = await create(env, "Src", "builtin:read-heavy");
-    const tpl = await post(env, `/api/d/${src.id}/template?k=${src.key}`, { name: "Saved" });
+    const tpl = await post(env, `/api/d/${src.id}/template`, { name: "Saved" });
     expect(tpl.status).toBe(200);
     const tplId = (withIdSchema.parse(await body(tpl)) satisfies WithId).id;
     const copy = await create(env, "Copy", tplId);
@@ -341,7 +346,7 @@ describe("diagrams API", () => {
 
     expect(before.some((t) => t.id === "builtin:interview")).toBe(true);
     const src = await create(env, "Src");
-    await post(env, `/api/d/${src.id}/template?k=${src.key}`, { name: "Mine" });
+    await post(env, `/api/d/${src.id}/template`, { name: "Mine" });
 
     const after = templateInfoSchema
       .array()
@@ -358,18 +363,18 @@ describe("snapshots API", () => {
     const room = requiredTestValue(env.rooms.get(d.id));
     await room.applyPatch([{ op: "add_node", label: "A" }], "human");
 
-    const snap = await post(env, `/api/d/${d.id}/snapshots?k=${d.key}`, { name: "v1" });
+    const snap = await post(env, `/api/d/${d.id}/snapshots`, { name: "v1" });
     expect(snap.status).toBe(200);
     const meta = snapshotInfoSchema.parse(await body(snap)) satisfies SnapshotInfo;
     expect(meta.name).toBe("v1");
 
     await room.applyPatch([{ op: "add_node", label: "B" }], "human");
-    const list = await call(env, req(`/api/d/${d.id}/snapshots?k=${d.key}`));
+    const list = await call(env, req(`/api/d/${d.id}/snapshots`));
     expect(await list.json()).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: meta.id })]),
     );
 
-    const restore = await post(env, `/api/d/${d.id}/restore?k=${d.key}`, { snapshotId: meta.id });
+    const restore = await post(env, `/api/d/${d.id}/restore`, { snapshotId: meta.id });
     expect(restore.status).toBe(200);
     const g = await room.getGraph();
     expect(requiredTestValue(g.nodes).map((n) => n.label)).toEqual(["A"]);
@@ -382,11 +387,11 @@ describe("snapshots API", () => {
       [{ op: "add_node", label: "A" }],
       "human",
     );
-    const res = await post(env, `/api/d/${d.id}/tidy?k=${d.key}`, {});
+    const res = await post(env, `/api/d/${d.id}/tidy`, {});
     expect(res.status).toBe(200);
     // apply_patch already tidied it: nothing to change, so no snapshot.
     expect(await body(res)).toMatchObject({ changed: 0 });
-    const scoped = await post(env, `/api/d/${d.id}/tidy?k=${d.key}`, { frames: [null] });
+    const scoped = await post(env, `/api/d/${d.id}/tidy`, { frames: [null] });
     expect(scoped.status).toBe(200);
   });
 });
@@ -394,27 +399,27 @@ describe("snapshots API", () => {
 describe("files API", () => {
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 
-  it("stores an image in R2 and serves it back to key holders only", async () => {
+  it("stores an image in R2 and serves it back to the signed-in owner", async () => {
     const env = makeEnv();
     const d = await create(env, "F");
-    expect((await put(env, `/api/d/${d.id}/files/abc123?k=${d.key}`, png)).status).toBe(204);
+    expect((await put(env, `/api/d/${d.id}/files/abc123`, png)).status).toBe(204);
     // Content-addressed: a second upload of the same id is a no-op.
-    expect((await put(env, `/api/d/${d.id}/files/abc123?k=${d.key}`, png)).status).toBe(204);
+    expect((await put(env, `/api/d/${d.id}/files/abc123`, png)).status).toBe(204);
 
-    const res = await call(env, req(`/api/d/${d.id}/files/abc123?k=${d.key}`));
+    const res = await call(env, req(`/api/d/${d.id}/files/abc123`));
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("image/png");
     expect(res.headers.get("Content-Security-Policy")).toBe("sandbox");
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(png);
 
-    expect((await call(env, req(`/api/d/${d.id}/files/abc123?k=wrong`))).status).toBe(403);
-    expect((await call(env, req(`/api/d/${d.id}/files/nope?k=${d.key}`))).status).toBe(404);
+    expect(res.headers.get("Cache-Control")).toContain("no-store");
+    expect((await call(env, req(`/api/d/${d.id}/files/nope`))).status).toBe(404);
   });
 
   it("rejects non-images and files over 4 MB", async () => {
     const env = makeEnv();
     const d = await create(env, "F");
-    const path = `/api/d/${d.id}/files/x?k=${d.key}`;
+    const path = `/api/d/${d.id}/files/x`;
     expect((await put(env, path, "<html>", "text/html")).status).toBe(415);
     expect((await put(env, path, new Uint8Array(4 * 1024 * 1024 + 1))).status).toBe(413);
     expect(env.bucket.objects.has(`files/${d.id}/x`)).toBe(false);
@@ -438,14 +443,14 @@ describe("files API", () => {
         isDeleted: false,
       },
     ]);
-    await put(env, `/api/d/${d.id}/files/file1?k=${d.key}`, png);
+    await put(env, `/api/d/${d.id}/files/file1`, png);
 
     const tpl = withIdSchema.parse(
-      await body(await post(env, `/api/d/${d.id}/template?k=${d.key}`, { name: "With image" })),
+      await body(await post(env, `/api/d/${d.id}/template`, { name: "With image" })),
     ) satisfies WithId;
 
     const copy = await create(env, "Copy", tpl.id);
-    const res = await call(env, req(`/api/d/${copy.id}/files/file1?k=${copy.key}`));
+    const res = await call(env, req(`/api/d/${copy.id}/files/file1`));
     expect(res.status).toBe(200);
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(png);
   });
@@ -455,7 +460,7 @@ describe("request validation", () => {
   it.each(invalidBodies)("rejects invalid JSON fields on %s: %j", async (route, payload) => {
     const env = makeEnv();
     const d = await create(env, "Validation");
-    const path = route.startsWith("/api/") ? route : `/api/d/${d.id}${route}?k=${d.key}`;
+    const path = route.startsWith("/api/") ? route : `/api/d/${d.id}${route}`;
     const response = await post(env, path, payload);
     expect(response.status).toBe(400);
     const failure = apiFailureSchema.parse(await response.json()) satisfies ApiFailure;
@@ -472,7 +477,7 @@ describe("request validation", () => {
 
     const response = await call(
       env,
-      req(`/api/d/${d.id}/tidy?k=${d.key}`, {
+      req(`/api/d/${d.id}/tidy`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{",
@@ -493,7 +498,7 @@ describe("request validation", () => {
 
     const renamed = await call(
       env,
-      req(`/api/d/${d.id}/rename?k=${d.key}`, {
+      req(`/api/d/${d.id}/rename`, {
         method: "POST",
         headers: { "Content-Type": "application/vnd.example+json; charset=utf-8" },
         body: JSON.stringify({ name: "  Trimmed  " }),
@@ -501,19 +506,20 @@ describe("request validation", () => {
     );
 
     expect(await renamed.json()).toEqual({ ok: true, name: "Trimmed" });
-    const snapshot = await post(env, `/api/d/${d.id}/snapshots?k=${d.key}`, {});
+    const snapshot = await post(env, `/api/d/${d.id}/snapshots`, {});
     expect(snapshot.status).toBe(200);
     expect(await snapshot.json()).toMatchObject({ name: "manual" });
-    const tidy = await call(env, req(`/api/d/${d.id}/tidy?k=${d.key}`, { method: "POST" }));
+    const tidy = await call(env, req(`/api/d/${d.id}/tidy`, { method: "POST" }));
     expect(tidy.status).toBe(200);
   });
 
   it("checks authorization before parsing protected request bodies", async () => {
     const env = makeEnv();
     const d = await create(env, "Validation");
+    sessions.set(env, session(env.env, "subject2", false));
     const response = await post(env, `/api/d/${d.id}/rename?k=wrong`, { name: 42 });
     expect(response.status).toBe(403);
-    expect(await response.json()).toEqual({ error: "invalid link" });
+    expect(await response.json()).toEqual({ error: "Diagram unavailable" });
   });
 });
 
@@ -530,15 +536,19 @@ describe("routing", () => {
       `/ws/${d.id}/extra`,
     ];
 
+    const other = session(env.env, "subject2", false);
+
     const responses = await Promise.all(
-      paths.map((path) => promiseResult(() => call(env, req(`${path}?k=wrong`)))),
+      paths.map((path) =>
+        promiseResult(() => call(env, req(`${path}?k=wrong`, { headers: { cookie: other } }))),
+      ),
     );
 
     expect(responses.map((response) => response.status)).toEqual(paths.map(() => 403));
     expect(await Promise.all(responses.map((response) => response.json()))).toEqual(
-      paths.map(() => ({ error: "invalid link" })),
+      paths.map(() => ({ error: "Diagram unavailable" })),
     );
-    const unknown = await call(env, req(`/api/d/${d.id}/unknown?k=${d.key}`));
+    const unknown = await call(env, req(`/api/d/${d.id}/unknown`));
     expect(unknown.status).toBe(404);
     expect(await unknown.json()).toEqual({ error: "not found" });
   });
@@ -552,7 +562,7 @@ describe("routing", () => {
       .spyOn(requiredTestValue(env.rooms.get(d.id)), "fetch")
       .mockResolvedValue(response);
 
-    const request = req(`/ws/${d.id}?k=${d.key}`, { headers: { Upgrade: "websocket" } });
+    const request = req(`/ws/${d.id}`, { headers: { Upgrade: "websocket" } });
     expect(await call(env, request)).toBe(response);
     expect(fetch).toHaveBeenCalledExactlyOnceWith(request);
   });
@@ -562,9 +572,9 @@ describe("routing", () => {
     const d = await create(env, "Paths");
 
     const paths = [
-      `/api/d/${d.id}/files/bad.id?k=${d.key}`,
-      `/api/d/${d.id}/files/${"x".repeat(129)}?k=${d.key}`,
-      `/api/d/${d.id}/?k=${d.key}`,
+      `/api/d/${d.id}/files/bad.id`,
+      `/api/d/${d.id}/files/${"x".repeat(129)}`,
+      `/api/d/${d.id}/`,
       "/api/d/bad.id?k=wrong",
       "/api/diagrams/",
     ];
@@ -576,10 +586,10 @@ describe("routing", () => {
     expect(responses.map((response) => response.status)).toEqual(paths.map(() => 404));
   });
 
-  it("reports that sign-in is unavailable until GitHub secrets are set", async () => {
+  it("reports that sign-in is unavailable until shared auth secrets are set", async () => {
     const env = makeEnv();
     const response = await call(env, req("/authorize?response_type=code&client_id=x"));
     expect(response.status).toBe(503);
-    expect(await response.text()).toContain("GITHUB_CLIENT_ID");
+    expect(await response.text()).toContain("AUTH_CLIENT_ID");
   });
 });

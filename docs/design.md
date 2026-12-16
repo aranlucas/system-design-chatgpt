@@ -22,11 +22,11 @@ flowchart LR
 HTTP and MCP delegate mutations to `DiagramRoom`; the room owns persistence,
 broadcasts, versions and browser RPC. The pure scene engine has no I/O. Keeping
 these responsibilities together lets human and agent edits share recovery rules.
-MCP is stateless: every board tool receives the share link rather than retaining an
+MCP is stateless: every board tool receives the diagram URL rather than retaining an
 agent's active board on the server.
 
 The OAuth provider is loaded only for its protocol paths, so ordinary canvas traffic
-avoids that dependency. Static assets must send API, socket, OAuth and verification
+avoids that dependency. Static assets must send canvas, API, socket, OAuth and verification
 paths to the Worker before the SPA fallback; see `src/worker/oauth-paths.ts`.
 
 ## Edits and sync
@@ -55,27 +55,21 @@ rearrange the design. Icons move as groups, including their artwork and caption.
 
 Screenshots, Mermaid conversion and focus/point run in the most recently focused
 canvas tab. With no tab, the room briefly waits for reconnect, then asks the user
-to open the share link. Reopen/focus the intended tab after a timeout; broadcasting
+to open the diagram URL. Reopen/focus the intended tab after a timeout; broadcasting
 these requests to every tab could return another collaborator's selection or view.
 Focus/point changes the viewport or marker without creating a scene version.
 
 ## Access and privacy
 
-The share link is a capability for reading and editing a board, including files,
-versions and WebSockets. OAuth authenticates MCP callers; it does not replace the
-board capability. All MCP calls require `mcp:read`; write tools also challenge for
-`mcp:write`. Browser creation and private-library access use GitHub sessions. Both
-auth paths encode the same GitHub subject for ownership.
+The Worker checks the signed-in owner's shared-auth `sub` before serving a canvas,
+image, snapshot, API operation or WebSocket upgrade. Old query keys are ignored.
+The login return path is restricted to the home page or a local diagram path.
+Only the operator can assign an unowned board after verifying ownership.
 
-Libraries and saved templates are owner-scoped. Saving a template requires ownership
-of its source board. Shared-link collaborators can draw without signing in, but
-permanent deletion requires the signed-in owner and a same-origin request. Treat
-URLs as credentials; snapshots provide recovery, not access control. Links have no
-read-only tier or rotation workflow.
-
-Legacy boards remain reachable by their original links and stay out of private
-libraries until an operator explicitly assigns ownership in `diagram_owners`.
-Signing in must never claim an old board automatically.
+MCP uses local OAuth grants bound to that same subject. All tools require
+`mcp:read`, and write tools require `mcp:write`. The Worker checks ownership
+for every diagram tool and event subscription. Template listing, cloning and
+creation are owner-scoped. Deletion requires a same-origin owner request.
 
 The Excalidraw element wire format preserves opaque extension fields while validating
 core fields. Those extensions are compatibility data, not a validation guarantee for
@@ -101,8 +95,8 @@ command. The schema's authoritative definition is `src/worker/store.ts`.
 
 ## MCP events
 
-Subscriptions are scoped to the capability and original OAuth consent grant. Delivery
-rechecks the grant, capability hash, expiry and cancellation before each attempt.
+Subscriptions are scoped to the owner and original OAuth consent grant. Delivery
+rechecks the grant, current ownership, expiry and cancellation before each attempt.
 A different installation cannot unsubscribe or rotate another installation's secret.
 Agent changes are withheld unless `include_agent` is set, preventing feedback loops.
 Payloads carry event metadata/counts, not scene elements or share keys; receivers

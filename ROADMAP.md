@@ -27,6 +27,6 @@ Ship the board/conversation identity and resume journey, then test it in the sup
 
 ## Dependencies and deliberate limits
 
-Treat extension availability and host behavior as release prerequisites to verify, not guarantees from local tests. Keep the share-link capability boundary explicit; do not imply invitation-only collaboration already exists.
+Treat extension availability and host behavior as release prerequisites to verify, not guarantees from local tests. Diagram access requires the signed-in owner. URLs cannot grant access.
 
 Update this roadmap when a user-visible increment ships, recording the outcome and remaining limits.

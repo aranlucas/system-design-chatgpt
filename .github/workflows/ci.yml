@@ -54,6 +54,8 @@ jobs:
         shell: bash
         run: |
           git show 2519a0fd931114ee408cd04c43303a0643ff046d:src/worker/room.ts > src/worker/room.ts
+          # Keep the historical link-delivery proof on its original API and fixtures.
+          git restore --source=b6cb122386f7247c7ba6eae23ba4047e35486bd9 --worktree -- src/worker/store.ts test/mcp-events.test.ts test/helpers/fake-d1.ts
           git show 2519a0fd931114ee408cd04c43303a0643ff046d:src/worker/events.ts > src/worker/events.ts
           for behavior in 'merges duplicate IDs once' 'delivers through library capabilities'; do
             if pnpm exec vitest run test/room.test.ts test/mcp-events.test.ts -t "$behavior" --reporter=json --outputFile=/tmp/regression.json; then

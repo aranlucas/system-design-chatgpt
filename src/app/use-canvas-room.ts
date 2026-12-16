@@ -47,7 +47,7 @@ function restoreWireElements(elements: El[]) {
 
 const AGENT = socketId("agent");
 
-export function useCanvasRoom(id: string, k: string) {
+export function useCanvasRoom(id: string) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   const [name, setName] = useState("…");
   const [peers, setPeers] = useState(1);
@@ -63,7 +63,7 @@ export function useCanvasRoom(id: string, k: string) {
   const lastPresence = useRef("");
   const lastPointer = useRef(0);
   const offline = useRef(false);
-  const wsUrl = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws/${id}?k=${encodeURIComponent(k)}`;
+  const wsUrl = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws/${id}`;
   const collaborators = useRef(new Map<SocketId, Collaborator>());
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const ws = useRef<ReturnType<typeof useWebSocket> | null>(null);
@@ -140,7 +140,7 @@ export function useCanvasRoom(id: string, k: string) {
   );
 
   const { heart, showFocus, handleRpc } = useCanvasAgent(apiRef, send, setAgent);
-  const { uploadFiles, fetchFiles } = useCanvasFiles(apiRef, id, k, flash);
+  const { uploadFiles, fetchFiles } = useCanvasFiles(apiRef, id, flash);
 
   // ---------- connection ----------
   // partysocket reconnects with backoff; messages sent while offline are dropped (not
@@ -181,7 +181,7 @@ export function useCanvasRoom(id: string, k: string) {
 
       if (msg.type === "init") {
         setName(msg.name);
-        remember({ id, key: k, name: msg.name });
+        remember({ id, name: msg.name });
         const remote = restoreWireElements(msg.elements);
         const local = api.getSceneElementsIncludingDeleted();
         const merged = local.length ? reconcileElements(local, remote, api.getAppState()) : remote;
@@ -213,7 +213,7 @@ export function useCanvasRoom(id: string, k: string) {
         scheduleSend();
       } else if (msg.type === "rename") {
         setName(msg.name);
-        remember({ id, key: k, name: msg.name });
+        remember({ id, name: msg.name });
       } else if (msg.type === "update") {
         // Like init: agent-built elements may lack fields Excalidraw fills in on restore.
         const merged = reconcileElements(
