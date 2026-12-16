@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { requiredValue } from "../shared/required-value.ts";
 import { zValidator } from "@hono/zod-validator";
 import { Hono, type Handler, type MiddlewareHandler } from "hono";
@@ -59,6 +60,8 @@ app.onError((error, c) => {
 });
 
 app.notFound((c) => c.json({ error: "not found" }, 404));
+
+app.get("/api/version", (c) => c.json({ sha: z.string().parse(import.meta.env.VITE_BUILD_SHA) }));
 
 app.get("/api/auth/session", async (c) => {
   c.header("Cache-Control", "no-store");

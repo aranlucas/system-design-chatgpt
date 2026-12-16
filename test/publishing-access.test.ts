@@ -274,6 +274,11 @@ describe("bounded requests", () => {
     expect(env.db.diagrams.size).toBe(0);
   });
 
+  it("reports the deployed revision without authentication", async () => {
+    const response = await request(makeEnv(), "/api/version");
+    expect(await response.json()).toEqual({ sha: "test-revision" });
+  });
+
   it("enforces per-key budgets and resets them in the next window", async () => {
     const env = makeEnv();
     const now = vi.spyOn(Date, "now").mockReturnValue(120_000);
@@ -282,7 +287,10 @@ describe("bounded requests", () => {
       await takeBudget(env.env, "alice", 1);
       await expect(takeBudget(env.env, "alice", 1)).rejects.toThrow("Too many requests");
       await takeBudget(env.env, "bob", 1);
+      await expect(takeBudget(env.env, "alice", 1)).rejects.toThrow("Too many requests");
       now.mockReturnValue(180_000);
+      await takeBudget(env.env, "carol", 1);
+      expect(env.db.budgets.has("bob")).toBe(false);
       await takeBudget(env.env, "alice", 1);
     } finally {
       now.mockRestore();

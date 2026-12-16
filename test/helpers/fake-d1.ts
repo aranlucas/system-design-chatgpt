@@ -255,6 +255,18 @@ export class FakeD1 {
     };
   }
   private run(sql: string, p: unknown[]): void {
+    if (sql.includes("DELETE FROM request_budgets")) {
+      const cutoff = z.number().parse(p[0]);
+
+      for (const [key, entry] of this.budgets) {
+        if (entry.window < cutoff) {
+          this.budgets.delete(key);
+        }
+      }
+
+      return;
+    }
+
     if (sql.startsWith("CREATE ")) {
       return;
     }
