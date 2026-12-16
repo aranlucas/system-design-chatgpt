@@ -300,8 +300,8 @@ describe("public MCP tool metadata", () => {
     });
   });
   it("launches without required arguments and scopes the chooser to the signed-in owner", async () => {
-    const mine = await createDiagram(env.env, "Mine", undefined, "github%3A1");
-    await createDiagram(env.env, "Another user's board", undefined, "github%3A2");
+    const mine = await createDiagram(env.env, "Mine", undefined, "subject1");
+    await createDiagram(env.env, "Another user's board", undefined, "subject2");
 
     const reply = await rpcParsed(workspaceResultSchema, "tools/call", {
       name: "open_canvas",
@@ -504,7 +504,7 @@ describe("events/subscribe", () => {
     // The endpoint was challenged before any event could be sent to it.
     expect(receiver.deliveries[0].body).toMatchObject({ type: "verification" });
     const row = env.db.event_subscriptions.get(requiredTestValue(result).id);
-    expect(row).toMatchObject({ user_id: "github%3A1", event_name: "diagram.changed" });
+    expect(row).toMatchObject({ user_id: "subject1", event_name: "diagram.changed" });
     // The share link is the credential, so the key must not be stored.
     expect(JSON.stringify(row)).not.toContain(d.key);
   });
@@ -904,8 +904,8 @@ describe("webhook delivery lifecycle", () => {
   // Listing creates a second valid capability, distinct from the original link.
   // It must authorize events for exactly as long as that capability remains valid.
   it("delivers through library capabilities and stops when that key is revoked", async () => {
-    const d = await createDiagram(env.env, "Library board", undefined, "github%3A1");
-    const page = await listDiagrams(env.env, 50, undefined, "github%3A1");
+    const d = await createDiagram(env.env, "Library board", undefined, "subject1");
+    const page = await listDiagrams(env.env, 50, undefined, "subject1");
     const entry = requiredTestValue(page.items.find((item) => item.id === d.id));
     expect(entry.key).not.toBe(d.key);
 
@@ -975,7 +975,7 @@ describe("webhook delivery lifecycle", () => {
   });
   it("stops delivery when the consent grant is revoked", async () => {
     const { room, ctx } = await watched("diagram.renamed");
-    env.kv.values.delete("grant:github%3A1:test-grant");
+    env.kv.values.delete("grant:subject1:test-grant");
     await room.rename("Disconnected");
     await ctx.drain();
     expect(receiver.events()).toHaveLength(0);

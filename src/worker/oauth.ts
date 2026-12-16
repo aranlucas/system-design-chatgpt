@@ -1,4 +1,5 @@
-import { exchangeGithubCode, githubAuthorizationUrl, githubSubject } from "./github-auth.ts";
+import { browserUser, browserLogin } from "./browser-auth.ts";
+import { configured, validSubject } from "./shared-auth.ts";
 import { z } from "zod";
 // OAuth 2.1 authorization for the MCP endpoint.
 //
@@ -6,23 +7,20 @@ import { z } from "zod";
 // interview workflow is exactly as before. Only /mcp sits behind OAuth, because
 // ChatGPT requires an authenticated principal before it will accept an event
 // subscription, and the same token tells us who an agent is acting as.
-//
-// Sign-in is GitHub. /authorize shows a consent page, then hands the user to
-// GitHub and finishes at /github/callback, issuing a token scoped to this Worker.
-// Set with: wrangler secret put GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET
+// Better Auth supplies the user for both the dashboard and local consent.
 import {
-  authorizationErrorRedirect,
+  OAuthError,
   AuthorizationError,
   insufficientScope,
   getOAuthApi,
   OAuthProvider,
   type ConsentDescription,
+  type AuthRequest,
   type OAuthHelpers,
   type OAuthProviderOptions,
 } from "@cloudflare/workers-oauth-provider";
 import {
   AUTHORIZE_ENDPOINT,
-  CALLBACK_PATH,
   MCP_ROUTE,
   TOKEN_ENDPOINT,
   REGISTRATION_ENDPOINT,
@@ -42,9 +40,6 @@ const SCOPE_BLURB = {
 };
 
 const scopeDescriptions = new Map(Object.entries(SCOPE_BLURB));
-
-/** State carried through the GitHub round trip; the verifier is never sent to GitHub. */
-type UpstreamState = { verifier: string };
 
 /** The resource server's half: token in, MCP handler out. */
 type McpApiHandler = ExportedHandler<Env> & { fetch: NonNullable<ExportedHandler<Env>["fetch"]> };
@@ -84,6 +79,11 @@ function providerOptions(
   apiHandler: McpApiHandler = helperHandler,
 ): OAuthProviderOptions<Env> {
   return {
+    tokenExchangeCallback({ userId }) {
+      if (!validSubject(userId)) {
+        throw new OAuthError("invalid_grant", { description: "Sign in again." });
+      }
+    },
     apiRoute: MCP_ROUTE,
     apiHandler,
     defaultHandler,
@@ -113,6 +113,10 @@ function createMcpApiHandler(handleMcp: HandleMcp): McpApiHandler {
     fetch(request, env, ctx) {
       const context = oauthContextSchema.parse(ctx);
 
+      if (!context.auth.userId || !validSubject(context.auth.userId)) {
+        return new Response(null, { status: 401 });
+      }
+
       if (!context.auth.scope.includes("mcp:read")) {
         return insufficientScope(context.auth, ["mcp:read"]);
       }
@@ -124,39 +128,37 @@ function createMcpApiHandler(handleMcp: HandleMcp): McpApiHandler {
   };
 }
 
-/** Whether this deployment can actually sign a user in. */
-export function oauthConfigured(env: Env): boolean {
-  return Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
-}
-
-/** The /authorize and /github/callback routes, mounted by index.ts. */
+/** The /authorize routes, mounted by index.ts. */
 export async function oauthRoutes(request: Request, env: Env): Promise<Response> {
   const origin = new URL(request.url).origin;
 
-  if (!oauthConfigured(env)) {
+  if (!configured(env)) {
     return notConfigured(origin);
   }
 
   // The provider object is only a vehicle for the helpers, so a throwaway one
   // is enough: nothing here dispatches through it.
   const oauth = getOAuthApi(providerOptions(origin, helperHandler), env);
-  const { pathname } = new URL(request.url);
 
   try {
-    if (pathname === CALLBACK_PATH) {
-      if (request.method !== "GET") {
-        return new Response(null, { status: 405, headers: { Allow: "GET" } });
-      }
-
-      return await callback(request, env, origin, oauth);
-    }
+    const user = await browserUser(request, env);
 
     if (request.method === "POST") {
-      return await decide(request, env, origin, oauth);
+      if (!user) {
+        return renderMessage(401, "Sign in again to authorize this client.");
+      }
+
+      return await decide(request, user, oauth);
     }
 
     if (request.method === "GET") {
-      return await startAuthorization(request, origin, oauth);
+      const authRequest = await oauth.parseAuthRequest(request);
+
+      if (!user) {
+        return await browserLogin(request, env, request.url);
+      }
+
+      return await startAuthorization(authRequest, origin, oauth);
     }
 
     return new Response(null, { status: 405, headers: { Allow: "GET, POST" } });
@@ -178,12 +180,10 @@ const helperHandler: McpApiHandler = { fetch: () => new Response(null, { status:
 
 /** GET /authorize: parse the client's request, then ask the user. */
 async function startAuthorization(
-  request: Request,
+  authRequest: AuthRequest,
   origin: string,
   oauth: OAuthHelpers,
 ): Promise<Response> {
-  const authRequest = await oauth.parseAuthRequest(request);
-
   const [consent, { handle, headers }] = await Promise.all([
     oauth.describeConsent(authRequest),
     oauth.beginConsent(authRequest),
@@ -195,12 +195,7 @@ async function startAuthorization(
 }
 
 /** POST /authorize: the user pressed Allow or Deny. */
-async function decide(
-  request: Request,
-  env: Env,
-  origin: string,
-  oauth: OAuthHelpers,
-): Promise<Response> {
+async function decide(request: Request, user: string, oauth: OAuthHelpers): Promise<Response> {
   const form = await request.formData();
   const parsedHandle = z.string().min(1).safeParse(form.get("handle"));
 
@@ -223,60 +218,7 @@ async function decide(
     .map(String)
     .filter((s) => SCOPES_SUPPORTED.includes(s));
 
-  const approved = await oauth.approveConsent(request, handle, { scope });
-  const verifier = crypto.randomUUID() + crypto.randomUUID();
-
-  const { state, headers } = await oauth.beginUpstream(approved.request, {
-    data: { verifier } satisfies UpstreamState,
-    headers: approved.headers,
-  });
-
-  const url = await githubAuthorizationUrl(env, { origin, state, verifier });
-  headers.set("Location", url.href);
-
-  return new Response(null, { status: 302, headers });
-}
-
-/** GET /github/callback: exchange GitHub's code and issue our own token. */
-async function callback(
-  request: Request,
-  env: Env,
-  origin: string,
-  oauth: OAuthHelpers,
-): Promise<Response> {
-  const {
-    request: authRequest,
-    data,
-    headers,
-  } = await oauth.finishUpstream<UpstreamState>(request);
-
-  if (new URL(request.url).searchParams.get("error")) {
-    headers.set("Location", authorizationErrorRedirect(authRequest, "access_denied"));
-
-    return new Response(null, { status: 302, headers });
-  }
-
-  const code = new URL(request.url).searchParams.get("code");
-
-  if (!code) {
-    return renderMessage(400, "GitHub did not return an authorization code.");
-  }
-
-  const exchanged = await exchangeGithubCode(env, { origin, code, verifier: data.verifier });
-
-  if (!exchanged.ok || !exchanged.access_token) {
-    return renderMessage(
-      502,
-      `GitHub rejected the code exchange (${exchanged.error ?? exchanged.status}).`,
-    );
-  }
-
-  const user = await githubSubject(exchanged.access_token);
-
-  if (!user) {
-    return renderMessage(502, "Could not read your GitHub profile.");
-  }
-
+  const { request: authRequest, headers } = await oauth.approveConsent(request, handle, { scope });
   const authorizationId = crypto.randomUUID();
 
   const { redirectTo } = await oauth.completeAuthorization({
@@ -296,7 +238,7 @@ function notConfigured(origin: string): Response {
   return renderMessage(
     503,
     `Sign-in is not configured on this deployment. The MCP endpoint is ${origin}${MCP_ROUTE}, ` +
-      `and an administrator needs to set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET.`,
+      `and an administrator needs to set AUTH_CLIENT_ID, AUTH_CLIENT_SECRET and BETTER_AUTH_SECRET.`,
   );
 }
 
@@ -310,7 +252,7 @@ function renderMessage(status: number, message: string): Response {
   return new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
 }
 
-// Every string below can come from the client or from GitHub, so it is escaped
+// Every string below can come from the client or from shared auth, so it is escaped
 // before it reaches the page. The anti-framing headers come from beginConsent().
 function consentPage(consent: ConsentDescription, handle: string, origin: string): string {
   const who = consent.clientDomain
@@ -338,7 +280,7 @@ function consentPage(consent: ConsentDescription, handle: string, origin: string
 <div class="card">
   <p>${who} wants to connect to your diagrams through your agent.</p>
   <dl>
-    <dt>Signs you in with</dt><dd>GitHub</dd>
+    <dt>Signs you in with</dt><dd>shared auth</dd>
     <dt>Sends back to</dt><dd>${escape(consent.redirectUri)}</dd>
   </dl>
   ${consent.redirectIsLoopback ? '<p class="warn">This redirect points at a local app, so any local process could receive it.</p>' : ""}
@@ -358,7 +300,7 @@ function consentPage(consent: ConsentDescription, handle: string, origin: string
     <button class="allow" type="submit" name="decision" value="allow">Allow</button>
   </div>
 </form>
-<p class="muted" style="font-size:.85rem">Tokens are stored by this deployment, not by GitHub. You can revoke access from your agent's connector settings at any time.</p>
+<p class="muted" style="font-size:.85rem">This deployment issues and stores MCP tokens. You can revoke access from your agent's connector settings at any time.</p>
 </body></html>`;
 }
 
@@ -378,6 +320,10 @@ export async function eventAuthorizationActive(
   authorizationId: string,
   resource: string,
 ): Promise<boolean> {
+  if (!validSubject(userId)) {
+    return false;
+  }
+
   const oauth = getOAuthApi(providerOptions(new URL(resource).origin, helperHandler), env);
   let cursor: string | undefined;
 

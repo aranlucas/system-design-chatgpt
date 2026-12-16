@@ -13,11 +13,10 @@ These are release requirements and proposed reviewer cases, not completed checks
   and subscriptions, alongside intentional capability sharing. Check that erasure
   stops active connections and that interrupted erasure can be retried.
 - Verify operational log redaction with sample data. Account for diagram/image content,
-  GitHub identity, auth state, callback recipients and retained deletion records when
+  shared-auth identity, auth state, callback recipients and retained deletion records when
   drafting policy. Independent template copies survive board deletion.
-- If Enterprise domain restrictions require verified email/OIDC, implement and test
-  that separately: the current GitHub identity flow does not request email or supply
-  verified-email discovery. Never derive verified email from a GitHub user ID.
+- If Enterprise domain restrictions require verified email, test that policy separately.
+  Ownership uses the shared-auth subject exclusively.
 
 ## Host and reviewer evidence
 

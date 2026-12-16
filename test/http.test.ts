@@ -1,3 +1,5 @@
+import { session } from "@test/helpers/auth.ts";
+
 import { z } from "zod";
 import { promiseResult } from "@/shared/promise-result.ts";
 import { requiredTestValue } from "@test/helpers/required-test-value.ts";
@@ -19,12 +21,10 @@ import worker from "@/worker/index.ts";
 import { createDiagram } from "@/worker/store.ts";
 import { makeEnv, testCtx, type TestEnv } from "@test/helpers/fakes.ts";
 
+const sessions = new WeakMap<TestEnv, string>();
+
 function req(path: string, init?: RequestInit): Request {
   const headers = new Headers(init?.headers);
-
-  if (!headers.has("Cookie")) {
-    headers.set("Cookie", "sdc-session=11111111-1111-1111-1111-111111111111");
-  }
 
   if (!headers.has("Origin")) {
     headers.set("Origin", "http://localhost");
@@ -35,6 +35,17 @@ function req(path: string, init?: RequestInit): Request {
 
 /** The Worker's default export, with the execution context the runtime always passes. */
 function call(env: TestEnv, request: Request) {
+  if (!request.headers.has("Cookie") && !new URL(request.url).pathname.startsWith("/authorize")) {
+    let cookie = sessions.get(env);
+
+    if (!cookie) {
+      cookie = session(env.env, "subject1", false);
+      sessions.set(env, cookie);
+    }
+
+    request.headers.set("Cookie", cookie);
+  }
+
   return worker.fetch(request, env.env, testCtx());
 }
 
@@ -106,7 +117,7 @@ describe("diagrams API", () => {
     const old = await create(env, "Existing board");
     requiredTestValue(env.db.diagrams.get(old.id)).created_at = 1;
     // MCP uses the same createDiagram function, without any browser registration.
-    const agent = await createDiagram(env.env, "Agent board", undefined, "github%3A1");
+    const agent = await createDiagram(env.env, "Agent board", undefined, "subject1");
     await post(env, `/api/d/${old.id}/template?k=${old.key}`, { name: "Template" });
     const response = await call(env, req("/api/diagrams"));
     expect(response.status).toBe(200);
@@ -576,10 +587,10 @@ describe("routing", () => {
     expect(responses.map((response) => response.status)).toEqual(paths.map(() => 404));
   });
 
-  it("reports that sign-in is unavailable until GitHub secrets are set", async () => {
+  it("reports that sign-in is unavailable until shared auth secrets are set", async () => {
     const env = makeEnv();
     const response = await call(env, req("/authorize?response_type=code&client_id=x"));
     expect(response.status).toBe(503);
-    expect(await response.text()).toContain("GITHUB_CLIENT_ID");
+    expect(await response.text()).toContain("AUTH_CLIENT_ID");
   });
 });

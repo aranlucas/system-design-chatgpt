@@ -153,10 +153,10 @@ export function makeEnv(): TestEnv {
       value: JSON.stringify({ userId: "github%3A1", expiresAt: Date.now() + 60_000 }),
     },
   );
-  kv.values.set("grant:github%3A1:test-grant", {
+  kv.values.set("grant:subject1:test-grant", {
     value: JSON.stringify({
       id: "test-grant",
-      userId: "github%3A1",
+      userId: "subject1",
       clientId: "test-client",
       scope: ["mcp:read", "mcp:write"],
       resource: "https://design.example/mcp",
@@ -210,8 +210,9 @@ export function makeEnv(): TestEnv {
     DB: d1Adapter(db),
     BUCKET: strictFake<R2Bucket>(bucket),
     OAUTH_KV: strictFake<KVNamespace>(kv),
-    GITHUB_CLIENT_ID: "",
-    GITHUB_CLIENT_SECRET: "",
+    BETTER_AUTH_SECRET: "",
+    AUTH_CLIENT_ID: "",
+    AUTH_CLIENT_SECRET: "",
     MCP_EVENT_CALLBACK_HOSTS: "receiver.example.com",
   };
 
@@ -229,7 +230,7 @@ export function testCtx(): ExecutionContext {
 /** The principal the OAuth provider hands the MCP handler once a token is verified. */
 export function testPrincipal(overrides: Partial<McpPrincipal> = {}): McpPrincipal {
   return {
-    userId: "github%3A1",
+    userId: "subject1",
     authorizationId: "test-authorization",
     resource: "https://design.example/mcp",
     clientId: "test-client",

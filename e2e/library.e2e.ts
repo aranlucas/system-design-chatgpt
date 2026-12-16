@@ -1,7 +1,7 @@
 import { expect } from "e2e";
 import { test } from "@e2e-dev/web";
 
-// Browser contract fixtures deliberately avoid GitHub or production resources.
+// Browser contract fixtures deliberately avoid shared auth or production resources.
 // The unsigned journey below still reaches the real local Worker.
 test("an unsigned visitor cannot create a board or load a private library", async ({
   app,
@@ -9,7 +9,7 @@ test("an unsigned visitor cannot create a board or load a private library", asyn
   screen,
 }) => {
   await app.open("/");
-  await expect(screen.getByRole("link", "Sign in with GitHub")).toBeVisible();
+  await expect(screen.getByRole("link", "Sign in with shared auth")).toBeVisible();
 
   const statuses = await browser.evaluate(async () => {
     const library = await fetch("/api/diagrams");
@@ -79,8 +79,8 @@ test("library delete failures preserve the board, retry removes it, and logout c
   expect(deleteAttempts).toBe(2);
   await accept();
   await screen.getByRole("button", "Sign out").tap();
-  await expect(screen.getByRole("link", "Sign in with GitHub")).toBeVisible();
+  await expect(screen.getByRole("link", "Sign in with shared auth")).toBeVisible();
   await expect(screen.getByRole("button", "Create")).not.toBeVisible();
   await browser.reload();
-  await expect(screen.getByRole("link", "Sign in with GitHub")).toBeVisible();
+  await expect(screen.getByRole("link", "Sign in with shared auth")).toBeVisible();
 });

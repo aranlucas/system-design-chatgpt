@@ -64,8 +64,9 @@ Focus/point changes the viewport or marker without creating a scene version.
 The share link is a capability for reading and editing a board, including files,
 versions and WebSockets. OAuth authenticates MCP callers; it does not replace the
 board capability. All MCP calls require `mcp:read`; write tools also challenge for
-`mcp:write`. Browser creation and private-library access use GitHub sessions. Both
-auth paths encode the same GitHub subject for ownership.
+`mcp:write`. Browser creation and private-library access use Better Auth sessions. Both
+paths use the verified shared-auth `sub` for ownership. The Worker issues MCP
+tokens after local consent and checks the original grant before each event delivery.
 
 Libraries and saved templates are owner-scoped. Saving a template requires ownership
 of its source board. Shared-link collaborators can draw without signing in, but

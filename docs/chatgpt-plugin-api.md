@@ -34,7 +34,7 @@ placeholders; the workspace loads the full editor.
 
 ## Host acceptance checks
 
-Use a test deployment with [GitHub OAuth configured](setup.md#github-oauth). Connect
+Use a test deployment with [shared auth configured](setup.md#shared-auth). Connect
 its HTTPS `/mcp` endpoint to the development plugin and rescan. Creating a repository
 or running local tests does not change an installed plugin's endpoint.
 

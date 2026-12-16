@@ -110,7 +110,7 @@ export function Home() {
         {session.isLoading && <p className="muted">Checking sign-in…</p>}
         {signedIn === false && (
           <p>
-            <a href="/api/auth/login">Sign in with GitHub</a> to create diagrams and open your
+            <a href="/api/auth/login">Sign in with shared auth</a> to create diagrams and open your
             private library. Anyone with a diagram&apos;s share link can still collaborate.
           </p>
         )}

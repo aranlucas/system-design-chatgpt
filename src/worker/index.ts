@@ -8,11 +8,10 @@ import {
   requireBrowserUser,
   requireSameOrigin,
   browserLogin,
-  browserCallback,
   browserLogout,
-  isBrowserCallback,
 } from "./browser-auth.ts";
 import { readBounded, MAX_JSON_BYTES, takeBudget } from "./request-limits.ts";
+import { finishLogin } from "./shared-auth.ts";
 import { AUTHORIZE_ENDPOINT, CALLBACK_PATH, isOAuthPath } from "./oauth-paths.ts";
 import type { McpPrincipal } from "./principal.ts";
 import {
@@ -219,13 +218,8 @@ sockets.all("*", (c) => c.var.room.fetch(c.req.raw));
 
 app.route("/ws/:id{[A-Za-z0-9_-]+}", sockets);
 
-// The provider owns the OAuth protocol endpoints but forwards /authorize and
-// /github/callback here, so they are Hono routes that load the provider lazily.
+// The local MCP provider forwards /authorize to Hono for sign-in and consent.
 const interactive: Handler<WorkerEnv> = async (c) => {
-  if (c.req.path === CALLBACK_PATH && isBrowserCallback(c.req.raw)) {
-    return browserCallback(c.req.raw, c.env);
-  }
-
   const { oauthRoutes } = await import("./oauth.ts");
 
   return oauthRoutes(c.req.raw, c.env);
@@ -233,7 +227,7 @@ const interactive: Handler<WorkerEnv> = async (c) => {
 
 app.all(AUTHORIZE_ENDPOINT, interactive);
 
-app.all(CALLBACK_PATH, interactive);
+app.get(CALLBACK_PATH, (c) => finishLogin(c.req.raw, c.env));
 
 async function dispatchMcp(request: Request, env: Env, principal: McpPrincipal) {
   const { handleMcp } = await import("./mcp.ts");

@@ -15,7 +15,7 @@ Use the URL Portless prints. Its first run may need permission to bind port 443 
 trust its local certificate. Node clients outside Portless may need
 `NODE_EXTRA_CA_CERTS=~/.portless/ca.pem`.
 
-Configure GitHub sign-in below, then open the local URL and create a diagram.
+Configure shared sign-in below, then open the local URL and create a diagram.
 Register the local MCP endpoint with your client:
 
 ```sh
@@ -59,29 +59,47 @@ previews using the configured preview resources. Never point these bindings at
 production when testing. Git-connected build commands and branch rules must be
 configured in Cloudflare; this repository's GitHub workflow runs checks, not deployment.
 
-## GitHub OAuth
+## Shared auth
 
-Create a GitHub OAuth app per deployment (GitHub **Settings → Developer settings →
-OAuth Apps**): homepage is the deployment origin; callback is
-`<origin>/github/callback`. The homepage and agents use the same callback and GitHub
-identity. GitHub sign-in requests public profile identity without email access;
-GitHub's token is not handed to the MCP client.
+For each deployment, use **Create client** at [Auth operator](https://auth.aranlucas.workers.dev/account/operator).
+Create a confidential web client with `client_secret_basic`, authorization code,
+PKCE S256 and `openid profile email`. Register the exact callback for each origin.
 
-Set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` as secrets in the deployment's
-Worker settings in Cloudflare. Configure the preview deployment separately.
+- Production default — `https://system-design-chatgpt.aranlucas.workers.dev/api/auth/callback/aran-auth`
+- Preview — `https://<actual-preview-host>/api/auth/callback/aran-auth`
+- Portless — `https://system-design-chatgpt.localhost/api/auth/callback/aran-auth`
+  (use the printed host for a worktree)
 
-For local sign-in, register the exact Portless/worktree origin and put the credentials
-in ignored `.dev.vars`:
+Logout only clears the local session. Leave post-logout URLs empty. Set
+`AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET` and a fresh random `BETTER_AUTH_SECRET`
+(at least 32 characters) separately in each Worker's secrets or in ignored
+`.dev.vars` for development. Apply [the session schema](../migrations/0001-auth.sql)
+to each environment's D1 before enabling sign-in. The existing OAuth KV remains
+the MCP grant store. No shared-auth MCP resource registration is required.
 
-```dotenv
-GITHUB_CLIENT_ID=<local-app-client-id>
-GITHUB_CLIENT_SECRET=<local-app-client-secret>
+Every owner and MCP user needs a shared Auth account. For a missing account,
+an operator in the Auth checkout sets `D1_ACCOUNT_ID`, `D1_DATABASE_ID` and
+`D1_API_TOKEN` for Auth's database and runs
+`pnpm run create-user person@example.test "Display Name"` without `--admin`.
+Save the generated password securely. Link-only collaborators need no account.
+
+### Migrate ownership
+
+Back up D1. Verify each numeric GitHub ID and the corresponding shared-auth
+subject independently. Never infer pairs from email or display names. Keep a
+private JSON file outside this checkout with pairs such as
+`[["github%3A42","subject42"]]`. The offline runner emits read-only counts by
+default. It never opens a database.
+
+```sh
+node scripts/map-owners.mjs < /private/pairs.json > /private/preview.sql
+node scripts/map-owners.mjs --sql < /private/pairs.json > /private/remap.sql
 ```
 
-Without both secrets, `/mcp` still challenges for a token but `/authorize` reports
-unconfigured sign-in. Production and preview use separate `OAUTH_KV` namespaces for
-auth state. OAuth needs an interactive browser; unattended clients cannot authorize
-themselves. See [access boundaries](design.md#access-and-privacy) for scopes and sharing.
+Review counts on a local copy, then review and apply the generated updates to
+the matching D1 at cutover. Repeat per environment. Updates are idempotent and
+include private templates. Unmapped rows stay private. Do not migrate sessions,
+grants or subscriptions. Users sign in again, reconnect MCP and resubscribe.
 
 ## Local checks
 

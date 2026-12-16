@@ -1,0 +1,193 @@
+import { z } from "zod";
+import { authDatabase } from "@test/helpers/auth.ts";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { afterEach, expect, it, vi } from "vitest";
+import worker from "@/worker/index.ts";
+import { makeEnv, testCtx } from "@test/helpers/fakes.ts";
+import { requiredTestValue } from "@test/helpers/required-test-value.ts";
+
+const origin = "https://design.example";
+
+const issuer = "https://issuer.example";
+
+const keys = generateKeyPair("RS256");
+
+const callback = "/api/auth/callback/aran-auth";
+
+const scopes = "openid profile email";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function cookies(response: Response) {
+  return response.headers
+    .getSetCookie()
+    .map((value) => value.split(";")[0])
+    .join("; ");
+}
+
+async function login(fault = "", mcp = false) {
+  const { env } = makeEnv();
+  const db = authDatabase(env);
+  const { publicKey, privateKey } = await keys;
+  let nonce = "";
+  let challenge = "";
+  vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(input);
+
+    if (url.pathname === "/api/auth/.well-known/openid-configuration") {
+      return Response.json({
+        issuer,
+        authorization_endpoint: issuer + "/authorize",
+        token_endpoint: issuer + "/token",
+        jwks_uri: issuer + "/keys",
+        id_token_signing_alg_values_supported: ["RS256"],
+      });
+    }
+
+    if (url.href === issuer + "/keys") {
+      return Response.json({ keys: [await exportJWK(publicKey)] });
+    }
+
+    if (url.href !== issuer + "/token") {
+      throw new Error("Unexpected fetch");
+    }
+
+    const body = new URLSearchParams(await new Response(init?.body).text());
+    expect(body.get("redirect_uri")).toBe(origin + callback);
+    expect(
+      Buffer.from(
+        await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(body.get("code_verifier") ?? ""),
+        ),
+      ).toString("base64url"),
+    ).toBe(challenge);
+
+    const token = await new SignJWT({
+      nonce: fault === "nonce" ? "wrong" : nonce,
+      name: "Test",
+      email: "test@example.com",
+      email_verified: true,
+    })
+      .setProtectedHeader({ alg: "RS256" })
+      .setSubject("subject123")
+      .setIssuer(fault === "iss" ? "wrong" : issuer)
+      .setAudience(fault === "aud" ? "wrong" : "client")
+      .setIssuedAt()
+      .setExpirationTime(fault === "expired" ? 1 : "5m")
+      .sign(fault === "signature" ? (await generateKeyPair("RS256")).privateKey : privateKey);
+
+    return Response.json({
+      access_token: "upstream",
+      token_type: "Bearer",
+      scope: fault === "scope" ? "openid" : scopes,
+      id_token: fault === "missing" ? undefined : token,
+    });
+  });
+
+  function call(path: string, cookie = "", method = "GET") {
+    return worker.fetch(
+      new Request(origin + path, { method, headers: { cookie, origin } }),
+      env,
+      testCtx(),
+    );
+  }
+
+  let destination = "/";
+
+  if (mcp) {
+    const redirect = "https://client.example/callback";
+
+    const registration = await worker.fetch(
+      new Request(origin + "/oauth/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_name: "Test",
+          redirect_uris: [redirect],
+          token_endpoint_auth_method: "none",
+        }),
+      }),
+      env,
+      testCtx(),
+    );
+
+    const client = z.object({ client_id: z.string() }).parse(await registration.json());
+
+    const query = new URLSearchParams({
+      client_id: client.client_id,
+      redirect_uri: redirect,
+      response_type: "code",
+      code_challenge: "a".repeat(43),
+      code_challenge_method: "S256",
+      resource: origin + "/mcp",
+      scope: "mcp:read",
+      state: "client-state",
+    });
+
+    destination = "/authorize?" + query.toString();
+  }
+
+  const start = await call(mcp ? destination : "/api/auth/login");
+  expect(start.status).toBe(302);
+  const location = new URL(requiredTestValue(start.headers.get("location")));
+  expect(location.searchParams.get("redirect_uri")).toBe(origin + callback);
+  expect(location.searchParams.get("scope")).toBe(scopes);
+  expect(location.searchParams.get("code_challenge_method")).toBe("S256");
+  nonce = requiredTestValue(location.searchParams.get("nonce"));
+  challenge = requiredTestValue(location.searchParams.get("code_challenge"));
+
+  const path =
+    callback + "?code=test&state=" + requiredTestValue(location.searchParams.get("state"));
+
+  const finish = () => call(path, cookies(start));
+
+  return { finish, call, path, db, destination };
+}
+
+it("binds PKCE to the browser, rejects replay and revokes the session on logout", async () => {
+  const { finish, call, path, db } = await login();
+  expect(cookies(await call(path))).not.toContain("session_token=");
+  const response = await finish();
+  const cookie = cookies(response);
+  expect(cookie).toContain("session_token=");
+  expect(response.headers.get("set-cookie")).toContain("HttpOnly");
+  expect(response.headers.get("set-cookie")).toContain("Secure");
+  expect(db.prepare("SELECT accountId FROM account").get()?.accountId).toBe("subject123");
+  expect(await (await call("/api/auth/session", cookie)).json()).toEqual({ signedIn: true });
+  expect(cookies(await finish())).not.toContain("session_token=");
+  expect((await call("/api/auth/logout", cookie, "POST")).status).toBe(204);
+  expect(await (await call("/api/auth/session", cookie)).json()).toEqual({ signedIn: false });
+});
+
+it.each(["iss", "aud", "expired", "signature", "scope", "nonce", "missing"])(
+  "rejects invalid ID token or scope (%s)",
+  async (fault) => {
+    const { finish, db } = await login(fault);
+    expect(cookies(await finish())).not.toContain("session_token=");
+    expect(db.prepare("SELECT * FROM session").all()).toHaveLength(0);
+  },
+);
+
+it("ignores a live legacy GitHub session", async () => {
+  const { env } = makeEnv();
+
+  const response = await worker.fetch(
+    new Request(origin + "/api/diagrams", {
+      headers: { cookie: "__Host-sdc-session=11111111-1111-1111-1111-111111111111" },
+    }),
+    env,
+    testCtx(),
+  );
+
+  expect(response.status).toBe(401);
+});
+
+it("resumes the validated MCP request after shared login and still requires consent", async () => {
+  const { finish, call, destination } = await login("", true);
+  const response = await finish();
+  expect(response.headers.get("location")).toBe(origin + destination);
+  const consent = await call(destination, cookies(response));
+  expect(consent.status).toBe(200);
+  expect(await consent.text()).toContain('name="handle"');
+});
