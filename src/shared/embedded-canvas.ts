@@ -11,6 +11,7 @@ type EmbeddedReadyMessage = { type: "system-design.ready" };
 
 export type EmbeddedCanvasMessage =
   | EmbeddedContextMessage
+  | { type: "system-design.reopen" }
   | EmbeddedLibraryMessage
   | EmbeddedReadyMessage;
 
@@ -58,6 +59,7 @@ export function embeddedCanvasUrl(diagram: string, origin: string, hostOrigin: s
 }
 
 const canvasMessageSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("system-design.reopen") }),
   z.object({ type: z.literal("system-design.library") }),
   z.object({ type: z.literal("system-design.ready") }),
   z.object({

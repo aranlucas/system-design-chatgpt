@@ -53,6 +53,7 @@ describe("Extensions canvas embedding boundary", () => {
     expect(
       isEmbeddedCanvasMessage({ type: "system-design.context", selectedElementIds: ["node-1"] }),
     ).toBe(true);
+    expect(isEmbeddedCanvasMessage({ type: "system-design.reopen" })).toBe(true);
     expect(isEmbeddedCanvasMessage({ type: "system-design.ready" })).toBe(true);
     expect(isEmbeddedCanvasMessage({ type: "system-design.library" })).toBe(true);
     expect(

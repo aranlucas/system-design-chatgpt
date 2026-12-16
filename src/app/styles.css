@@ -309,3 +309,23 @@ body,
     animation: none;
   }
 }
+
+.canvas-closed {
+  position: fixed;
+  z-index: 100;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 1rem;
+  background: var(--card);
+  color: var(--fg);
+  border-bottom: 3px solid #f59f00;
+  box-shadow: 0 3px 12px #0002;
+}
+.canvas-closed a {
+  color: inherit;
+  text-decoration: underline;
+}

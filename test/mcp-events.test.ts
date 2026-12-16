@@ -295,6 +295,7 @@ async function newDiagram(name = "Board") {
 
 describe("public MCP tool metadata", () => {
   it("registers sidebar and conversation entrypoints in the Extensions wire metadata", async () => {
+    expect(WORKSPACE_URI).toBe("ui://system-design-canvas/workspace-v2.html");
     const { result } = await rpcParsed(toolsMetadataSchema, "tools/list", {});
 
     const opener = requiredTestValue(

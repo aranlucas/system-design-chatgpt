@@ -1,14 +1,9 @@
+/// <reference types="node" />
+import { readFileSync } from "node:fs";
 import { expect } from "e2e";
 import { test } from "@e2e-dev/web";
 
-// A controlled socket transport drops an outgoing frame and repeats the server's
-// empty init. The real editor must resend the unchanged local element.
-test("reconnect resends a local element missing from the server receipt", async ({
-  app,
-  browser,
-}) => {
-  await browser.addInitScript(`
-    history.replaceState(null, "", "/d/reconnect123");
+const socketFixture = `
     window.__updates = [];
     class Socket extends EventTarget {
       static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
@@ -33,6 +28,18 @@ test("reconnect resends a local element missing from the server receipt", async 
       close() { this.readyState = 3; }
     }
     window.WebSocket = Socket;
+`;
+
+// A controlled socket transport drops an outgoing frame and repeats the server's
+// empty init. The real editor must resend the unchanged local element.
+test("reconnect resends a local element missing from the server receipt", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await browser.addInitScript(`
+    history.replaceState(null, "", "/d/reconnect123");
+${socketFixture}
   `);
   await app.open("/");
   await expect
@@ -87,4 +94,70 @@ test("reconnect resends a local element missing from the server receipt", async 
   expect(await browser.evaluate("window.excalidrawAPI.getSceneElements().map(e => e.x)")).toEqual([
     250,
   ]);
+
+  // A policy close must freeze the local canvas instead of retrying like 1006.
+  await browser.evaluate(`() => {
+    const socket = window.__socket;
+    socket.close();
+    socket.dispatchEvent(new CloseEvent('close', {code:1008,reason:'Sign in again'}));
+  }`);
+  await expect(screen.getByRole("alert")).toBeVisible();
+  await expect(screen.getByRole("link", { name: "Sign in again" })).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Download local copy" })).toBeVisible();
+  await expect
+    .poll(() => browser.evaluate("window.excalidrawAPI.getAppState().viewModeEnabled"))
+    .toBe(true);
+  expect(await browser.evaluate("window.excalidrawAPI.getSceneElements().map(e=>e.x)")).toEqual([
+    250,
+  ]);
+  expect(
+    await browser.evaluate("document.querySelector('[role=alert] a').getAttribute('href')"),
+  ).toBe("/api/auth/login?returnTo=%2Fd%2Freconnect123");
+  expect(await browser.evaluate("window.__socket.readyState")).toBe(3);
+});
+
+test("an expired embedded editor asks its host to reopen the current diagram", async ({
+  app,
+  browser,
+}) => {
+  const html = readFileSync(".cloudflare/output/v0/workers/default/assets/index.html", "utf8");
+  await browser.route("**/d/reconnect123?*", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: html.replace("<head>", "<head><script>" + socketFixture + "</script>"),
+    }),
+  );
+  await app.open("/");
+  await browser.evaluate(`() => {
+    const frame=document.createElement('iframe');
+    frame.id='editor';
+    frame.src='/d/reconnect123?host_origin='+encodeURIComponent(location.origin);
+    window.addEventListener('message',event=>{
+      if(event.source===frame.contentWindow) window.__lastMessage=event.data.type;
+    });
+    document.body.append(frame);
+  }`);
+  await expect
+    .poll(() =>
+      browser.evaluate(
+        "document.querySelector('#editor').contentDocument.title.includes('Reconnect board')",
+      ),
+    )
+    .toBe(true);
+  await browser.evaluate(`() => {
+    const frame = document.querySelector('#editor').contentWindow;
+    frame.__socket.close();
+    frame.__socket.dispatchEvent(new frame.CloseEvent('close',{code:1008,reason:'Sign in again'}));
+  }`);
+  await expect
+    .poll(() =>
+      browser.evaluate(
+        "document.querySelector('#editor').contentDocument.querySelector('[role=alert] button:last-child')?.textContent",
+      ),
+    )
+    .toBe("Reopen diagram");
+  await browser.evaluate(
+    "document.querySelector('#editor').contentDocument.querySelector('[role=alert] button:last-child').click()",
+  );
+  await expect.poll(() => browser.evaluate("window.__lastMessage")).toBe("system-design.reopen");
 });
