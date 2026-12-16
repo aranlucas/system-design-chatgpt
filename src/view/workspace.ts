@@ -102,6 +102,7 @@ async function publishContext(selectedElementIds: string[] = []) {
 
 function openDiagram(diagram: string, name?: string) {
   const url = embeddedCanvasUrl(diagram, origin, location.origin);
+  diagram = origin + new URL(url).pathname;
   navigationVersion++;
   activeName =
     name ??
@@ -190,7 +191,7 @@ async function loadLibrary(append = false) {
 
 async function joinDiagram(diagram: string) {
   // Check the origin before any tool call or iframe navigation.
-  embeddedCanvasUrl(diagram, origin, location.origin);
+  diagram = origin + new URL(embeddedCanvasUrl(diagram, origin, location.origin)).pathname;
   const version = ++navigationVersion;
   const result = await app.callServerTool({ name: "join_session", arguments: { diagram } });
 
@@ -294,7 +295,7 @@ function showLibrary() {
   empty.hidden = false;
   library.hidden = true;
   select.value = "";
-  status.textContent = "Choose a diagram or open a shared link.";
+  status.textContent = "Choose a diagram or enter your diagram URL.";
   void publishContext().catch(errorMessage);
 }
 

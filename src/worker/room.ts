@@ -52,6 +52,7 @@ type MetaRow = { k: string; v: string };
 type FocusResult = { mode: string; visible: boolean; elementIds: string[] };
 
 interface TabState {
+  ownerAuthenticated: true;
   /** Stable per-socket id, used as the Excalidraw collaborator id. */
   sid: string;
   username?: string;
@@ -227,7 +228,7 @@ export class DiagramRoom extends DurableObject<Env> {
    * back at a lower version would then stay hidden in that tab.
    */
   private collectTombstones(now = Date.now()) {
-    if (this.ctx.getWebSockets().length) {
+    if (this.ownerSockets().length) {
       return 0;
     }
 
@@ -254,10 +255,15 @@ export class DiagramRoom extends DurableObject<Env> {
     return expired.length;
   }
 
+  // Hibernating sockets from before the owner-only cutover lack this marker.
+  private ownerSockets() {
+    return this.ctx.getWebSockets().filter((ws) => tabState(ws)?.ownerAuthenticated === true);
+  }
+
   private broadcast(msg: ServerMessage, except?: WebSocket) {
     const data = JSON.stringify(msg);
 
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.ownerSockets()) {
       if (ws === except) {
         continue;
       }
@@ -326,7 +332,7 @@ export class DiagramRoom extends DurableObject<Env> {
       this.setMeta("deleted", "true");
       this.deleted = true;
 
-      for (const ws of this.ctx.getWebSockets()) {
+      for (const ws of this.ownerSockets()) {
         try {
           ws.close(1008, "Diagram deleted");
         } catch {
@@ -394,12 +400,13 @@ export class DiagramRoom extends DurableObject<Env> {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server);
-      const others = this.ctx.getWebSockets().filter((ws) => ws !== server);
       server.serializeAttachment({
+        ownerAuthenticated: true,
         sid: crypto.randomUUID(),
         selection: [],
         focusedAt: 0,
       } satisfies TabState);
+      const others = this.ownerSockets().filter((ws) => ws !== server);
       server.send(
         JSON.stringify({
           type: "init",
@@ -413,7 +420,7 @@ export class DiagramRoom extends DurableObject<Env> {
         server.send(JSON.stringify(collaborator(tab)));
       }
 
-      this.broadcast({ type: "peers", count: this.ctx.getWebSockets().length });
+      this.broadcast({ type: "peers", count: this.ownerSockets().length });
 
       return new Response(null, { status: 101, webSocket: client });
     });
@@ -437,6 +444,12 @@ export class DiagramRoom extends DurableObject<Env> {
 
   private handleSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     if (this.deleted) {
+      return;
+    }
+
+    if (!tabState(ws)?.ownerAuthenticated) {
+      ws.close(1008, "Sign in again");
+
       return;
     }
 
@@ -522,6 +535,7 @@ export class DiagramRoom extends DurableObject<Env> {
         const focusedAt = msg.focused ? Date.now() : prev.focusedAt;
 
         const next: TabState = {
+          ownerAuthenticated: true,
           sid: prev.sid,
           username: msg.username === "" ? undefined : msg.username?.slice(0, 40),
           selection: msg.selection,
@@ -575,7 +589,7 @@ export class DiagramRoom extends DurableObject<Env> {
       const { sid } = tabState(ws);
       this.broadcast({ type: "collaborator_left", id: sid }, ws);
       // workerd may or may not still list the closing socket here; exclude it either way.
-      const count = this.ctx.getWebSockets().filter((other) => other !== ws).length;
+      const count = this.ownerSockets().filter((other) => other !== ws).length;
       this.broadcast({ type: "peers", count }, ws);
     });
   }
@@ -584,7 +598,7 @@ export class DiagramRoom extends DurableObject<Env> {
   private primaryTab(): Tab | null {
     let best: Tab | null = null;
 
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.ownerSockets()) {
       const state = tabState(ws);
 
       if (!best || state.focusedAt > best.state.focusedAt) {
@@ -613,9 +627,7 @@ export class DiagramRoom extends DurableObject<Env> {
     }
 
     if (!tab) {
-      throw new Error(
-        "No canvas tab is open for this diagram. Ask the user to open the share link.",
-      );
+      throw new Error("No canvas tab is open for this diagram. Ask the user to open the diagram.");
     }
 
     const open = tab;
@@ -656,7 +668,7 @@ export class DiagramRoom extends DurableObject<Env> {
         id: this.diagramId,
         name: this.name,
         elements: live,
-        tabs: this.ctx.getWebSockets().length,
+        tabs: this.ownerSockets().length,
         focusedAt: this.lastFocusAt,
       };
     });

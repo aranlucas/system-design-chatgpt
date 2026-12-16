@@ -432,6 +432,24 @@ describe("concurrent-edit merge rule", () => {
     expect((await versionOf()).versionNonce).toBe(100);
   });
 
+  it("excludes sockets opened with legacy links from edits and broadcasts", async () => {
+    const { env } = makeEnv();
+    const { ctx, addWs } = makeRoomCtx();
+    const legacy = makeWs();
+    legacy.serializeAttachment({ sid: "legacy", selection: [], focusedAt: 0 });
+    addWs(legacy);
+    const room = new DiagramRoom(ctx, env);
+    await room.init("d", "D");
+    await room.webSocketMessage(
+      legacy,
+      JSON.stringify({ type: "update", elements: [rect("old", 0, 0)] }),
+    );
+    expect(await room.getRaw()).toEqual([]);
+    await room.rename("Private");
+    expect(legacy.sent).toHaveLength(0);
+    expect((await room.info()).tabs).toBe(0);
+  });
+
   it("broadcasts human updates to the other tabs", async () => {
     const { env } = makeEnv();
     const { ctx, addWs } = makeRoomCtx();
@@ -585,8 +603,8 @@ describe("presence and tab RPC", () => {
     const a = makeWs();
     const b = makeWs();
 
-    a.serializeAttachment({ sid: "a", selection: [], focusedAt: 0 });
-    b.serializeAttachment({ sid: "b", selection: [], focusedAt: 0 });
+    a.serializeAttachment({ ownerAuthenticated: true, sid: "a", selection: [], focusedAt: 0 });
+    b.serializeAttachment({ ownerAuthenticated: true, sid: "b", selection: [], focusedAt: 0 });
     addWs(a);
     addWs(b);
 
@@ -641,8 +659,8 @@ describe("presence and tab RPC", () => {
     const before = await room.getRaw();
     const passive = makeWs();
     const active = makeWs();
-    passive.serializeAttachment({ selection: [], focusedAt: 1 });
-    active.serializeAttachment({ selection: [], focusedAt: 2 });
+    passive.serializeAttachment({ ownerAuthenticated: true, selection: [], focusedAt: 1 });
+    active.serializeAttachment({ ownerAuthenticated: true, selection: [], focusedAt: 2 });
     addWs(passive);
     addWs(active);
     const result = room.focusView(["Database"], "point");

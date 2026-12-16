@@ -20,10 +20,13 @@ test("an unsigned visitor cannot create a board or load a private library", asyn
       body: JSON.stringify({ name: "Unauthorized", template: "" }),
     });
 
-    return [library.status, create.status];
+    const bookmark = await fetch("/d/board123?k=legacy", { redirect: "manual" });
+    const image = await fetch("/api/d/board123/files/picture?k=legacy");
+
+    return [library.status, create.status, bookmark.type, image.status];
   });
 
-  expect(statuses).toEqual([401, 401]);
+  expect(statuses).toEqual([401, 401, "opaqueredirect", 401]);
 });
 
 test("library delete failures preserve the board, retry removes it, and logout clears private UI", async ({
@@ -39,9 +42,7 @@ test("library delete failures preserve the board, retry removes it, and logout c
   await browser.route("**/api/diagrams?*", (route) =>
     route.fulfill({
       json: {
-        items: deleted
-          ? []
-          : [{ id: "board12345", name: "Recovery board", key: "fixture-key", createdAt: 1 }],
+        items: deleted ? [] : [{ id: "board12345", name: "Recovery board", createdAt: 1 }],
         nextCursor: null,
       },
     }),

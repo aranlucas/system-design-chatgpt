@@ -42,6 +42,7 @@ export function isOAuthPath(pathname: string): boolean {
 export const RUN_WORKER_FIRST = [
   "/api/*",
   "/ws/*",
+  "/d/*",
   MCP_ROUTE,
   AUTHORIZE_ENDPOINT,
   "/oauth/*",

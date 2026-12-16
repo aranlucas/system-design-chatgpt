@@ -42,7 +42,7 @@ export function Home() {
   const templatesQuery = useQuery({
     queryKey: ["templates", signedIn],
     queryFn: ({ signal }) => getJson<Template[]>("/api/templates", signal, isTemplateList),
-    enabled: signedIn !== undefined,
+    enabled: signedIn === true,
   });
 
   const templates = templatesQuery.data ?? [];
@@ -85,8 +85,8 @@ export function Home() {
       return body;
     },
     onSuccess: (diagram) => {
-      remember({ id: diagram.id, key: diagram.key, name: diagram.name });
-      location.href = linkFor(diagram.id, diagram.key);
+      remember({ id: diagram.id, name: diagram.name });
+      location.href = linkFor(diagram.id);
     },
   });
 
@@ -103,15 +103,13 @@ export function Home() {
         <img src="/icons/system-design-128.png" width="40" height="40" alt="" />
         System Design
       </h1>
-      <p className="muted">
-        A shared Excalidraw canvas that you, your interviewer, and Claude edit together.
-      </p>
+      <p className="muted">A private Excalidraw canvas for you and your connected agent.</p>
       <section className="card">
         {session.isLoading && <p className="muted">Checking sign-in…</p>}
         {signedIn === false && (
           <p>
             <a href="/api/auth/login">Sign in with shared auth</a> to create diagrams and open your
-            private library. Anyone with a diagram&apos;s share link can still collaborate.
+            private library. Only you can open your diagrams.
           </p>
         )}
         {signedIn && (
@@ -168,7 +166,7 @@ export function Home() {
       <section className="card">
         <h2>Connect your agent</h2>
         <p className="muted">
-          Run once in your terminal. Then paste a diagram&apos;s share link to the agent (&quot;join
+          Run once in your terminal. Then paste a diagram URL to the agent (&quot;join
           &lt;link&gt;&quot;).
         </p>
         {setupCommands().map(({ client, cmd }) => (
@@ -268,7 +266,7 @@ function DiagramLibrary({ signedIn, checkingSession, requestError }: DiagramLibr
       <ul className="list">
         {items.map((d) => (
           <li key={d.id}>
-            <a href={linkFor(d.id, d.key)}>{d.name}</a>
+            <a href={linkFor(d.id)}>{d.name}</a>
             <span className="muted">{new Date(d.createdAt).toLocaleString()}</span>
             <button
               type="button"

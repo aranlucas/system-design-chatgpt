@@ -98,6 +98,7 @@ export function makeRoomCtx() {
 }
 
 interface FakeAttachment {
+  ownerAuthenticated?: boolean;
   sid?: string;
   username?: string;
   selection: string[];
@@ -113,7 +114,7 @@ interface InspectableSocket extends WebSocket {
 
 /** A typed fake tab socket; unimplemented platform members throw through strictFake. */
 export function makeWs(): InspectableSocket {
-  let attachment: FakeAttachment = { selection: [], focusedAt: 0 };
+  let attachment: FakeAttachment = { ownerAuthenticated: true, selection: [], focusedAt: 0 };
   const sent: string[] = [];
 
   return strictFake<InspectableSocket>({

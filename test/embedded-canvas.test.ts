@@ -13,23 +13,23 @@ const HOST = "https://widget.example";
 const LINK = `${ORIGIN}/d/board123?k=share-key`;
 
 describe("Extensions canvas embedding boundary", () => {
-  it("embeds only a capability URL on the configured deployment and fixes the host origin", () => {
+  it("embeds only a diagram URL on the configured deployment and fixes the host origin", () => {
     const url = new URL(
       embeddedCanvasUrl(`${LINK}&host_origin=https://wrong.example#fragment`, ORIGIN, HOST),
     );
 
     expect(url.origin).toBe(ORIGIN);
-    expect(url.searchParams.get("k")).toBe("share-key");
+    expect(url.searchParams.get("k")).toBeNull();
     expect(url.searchParams.get("host_origin")).toBe(HOST);
     expect(url.hash).toBe("");
 
     for (const link of [
       "https://other.example/d/board123?k=key",
       `${ORIGIN}/api/diagrams`,
-      `${ORIGIN}/d/board123`,
+      `${ORIGIN}/d/short`,
       `https://user:pass@design.example/d/board123?k=key`,
     ]) {
-      expect(() => embeddedCanvasUrl(link, ORIGIN, HOST)).toThrow("share link");
+      expect(() => embeddedCanvasUrl(link, ORIGIN, HOST)).toThrow("diagram URL");
     }
   });
 

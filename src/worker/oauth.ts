@@ -4,10 +4,6 @@ import { configured, validSubject } from "./shared-auth.ts";
 import { z } from "zod";
 // OAuth 2.1 authorization for the MCP endpoint.
 //
-// The canvas itself stays capability-link based: /d/:id?k=… is unchanged, so the
-// interview workflow is exactly as before. Only /mcp sits behind OAuth, because
-// ChatGPT requires an authenticated principal before it will accept an event
-// subscription, and the same token tells us who an agent is acting as.
 // Better Auth supplies the user for both the dashboard and local consent.
 import {
   OAuthError,
@@ -36,8 +32,8 @@ const REQUIRED_SCOPES = ["mcp:read"];
 
 /** Plain-language descriptions shown next to each scope on the consent page. */
 const SCOPE_BLURB = {
-  "mcp:read": "read and watch diagrams whose share links you give this agent",
-  "mcp:write": "create diagrams and edit diagrams shared with this agent",
+  "mcp:read": "read and watch diagrams you own",
+  "mcp:write": "create diagrams and edit diagrams you own",
 };
 
 const scopeDescriptions = new Map(Object.entries(SCOPE_BLURB));

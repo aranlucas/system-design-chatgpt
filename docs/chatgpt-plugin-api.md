@@ -17,7 +17,7 @@ or `window.openai` dependency; it does not implement the full SDK surface.
 `open_canvas` is app-only and advertises sidebar (`global`) and conversation (`thread`)
 entrypoints. Its launch result hydrates the owner-scoped chooser; the workspace must
 not call the opener again for hydration. `list_diagrams` refreshes/paginates it.
-Shared links pass `join_session` validation before navigation. The editor frame is
+Diagram URLs pass `join_session` validation before navigation. The editor frame is
 restricted to the deployment's exact origin by URL validation and resource CSP.
 
 The chooser sits outside the drawing surface because Excalidraw's library is for
@@ -39,13 +39,13 @@ its HTTPS `/mcp` endpoint to the development plugin and rescan. Creating a repos
 or running local tests does not change an installed plugin's endpoint.
 
 - Open both sidebar and conversation entrypoints. Check chooser hydration, pagination,
-  refresh, an empty library and shared-link access.
+  refresh, an empty library and denial of other users’ boards.
 - Open a board, make browser and agent edits, and confirm synchronization. Select
   components, use **Use selection in chat**, and ask the model to act on them.
 - Check theme changes, keyboard access, narrow layouts, clipboard actions, and
   **All diagrams**. A host without context updates must still allow drawing.
 - Check a deep link with a URL-encoded `diagram` query parameter, malformed input,
-  a revoked link and a foreign-deployment link. Foreign origins must be rejected
+  a deleted board and a foreign-deployment link. Foreign origins must be rejected
   before tool calls or frame navigation.
 - Check inline preview refresh/fullscreen and [MCP Events](setup.md#mcp-events).
 

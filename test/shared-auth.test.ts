@@ -25,7 +25,7 @@ function cookies(response: Response) {
     .join("; ");
 }
 
-async function login(fault = "", mcp = false) {
+async function login(fault = "", mcp = false, loginPath = "/api/auth/login") {
   const { env } = makeEnv();
   const db = authDatabase(env);
   const issuer = fault === "discovery issuer" ? "https://issuer.example" : expectedIssuer;
@@ -145,7 +145,7 @@ async function login(fault = "", mcp = false) {
     destination = "/authorize?" + query.toString();
   }
 
-  const start = await call(mcp ? destination : "/api/auth/login");
+  const start = await call(mcp ? destination : loginPath);
   expect(start.status).toBe(302);
   const location = new URL(requiredTestValue(start.headers.get("location")));
   expect(location.searchParams.get("redirect_uri")).toBe(origin + callback);
@@ -161,6 +161,12 @@ async function login(fault = "", mcp = false) {
 
   return { finish, call, path, db, destination, userInfo };
 }
+
+it("returns to the clean local diagram path after verified sign-in", async () => {
+  const { finish } = await login("", false, "/api/auth/login?returnTo=%2Fd%2Fboard123");
+  const response = await finish();
+  expect(response.headers.get("location")).toBe("/d/board123");
+});
 
 it("binds PKCE to the browser, rejects replay and revokes the session on logout", async () => {
   const { finish, call, path, db, userInfo } = await login();

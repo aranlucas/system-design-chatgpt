@@ -10,7 +10,7 @@ import { jsonObjectSchema, rpcResultSchema, tokensSchema } from "@test/helpers/r
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "@/worker/index.ts";
 import { deliverDiagramEvent } from "@/worker/events.ts";
-import { createDiagram, shareLink } from "@/worker/store.ts";
+import { createDiagram, diagramUrl } from "@/worker/store.ts";
 import { makeEnv, testCtx, type TestEnv } from "@test/helpers/fakes.ts";
 
 const ORIGIN = "https://design.example";
@@ -288,7 +288,7 @@ describe("OAuth authorization", () => {
   });
   it("stops persisted webhook subscriptions after a real OAuth grant revocation", async () => {
     const { auth, tokens: issued } = await tokens();
-    const diagram = await createDiagram(env.env, "Watched");
+    const diagram = await createDiagram(env.env, "Watched", undefined, "subject123");
     const deliveries: string[] = [];
     const upstream = requiredTestValue(external.getMockImplementation());
     external.mockImplementation((input: string | URL, init?: RequestInit) => {
@@ -317,7 +317,7 @@ describe("OAuth authorization", () => {
 
     const subscription = await rpc(issued.access_token, "events/subscribe", {
       name: "diagram.renamed",
-      arguments: { diagram: shareLink(ORIGIN, diagram.id, diagram.key) },
+      arguments: { diagram: diagramUrl(ORIGIN, diagram.id) },
       delivery: {
         mode: "webhook",
         url: "https://receiver.example.com/events",

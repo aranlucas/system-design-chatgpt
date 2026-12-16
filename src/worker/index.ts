@@ -32,8 +32,8 @@ import {
   listTemplates,
   room,
   saveAsTemplate,
-  shareLink,
-  verifyKey,
+  diagramUrl,
+  ownedDiagram,
   requireOwner,
   MAX_FILE_BYTES,
   type DiagramRow,
@@ -68,7 +68,43 @@ app.get("/api/auth/session", async (c) => {
   return c.json({ signedIn: Boolean(await browserUser(c.req.raw, c.env)) });
 });
 
-app.get("/api/auth/login", (c) => browserLogin(c.req.raw, c.env));
+app.get("/api/auth/login", (c) => {
+  const target = c.req.query("returnTo") ?? "/";
+
+  if (target !== "/" && !/^\/d\/[A-Za-z0-9_-]{8,64}$/.test(target)) {
+    throw new HTTPException(400, { message: "Invalid return path" });
+  }
+
+  return browserLogin(c.req.raw, c.env, target);
+});
+
+app.get("/d/:id{[A-Za-z0-9_-]{8,64}}", async (c) => {
+  const id = c.req.param("id");
+  const path = "/d/" + id;
+  const user = await browserUser(c.req.raw, c.env);
+  c.header("Cache-Control", "private, no-store");
+  c.header("Referrer-Policy", "no-referrer");
+
+  if (!user) {
+    return c.redirect("/api/auth/login?returnTo=" + encodeURIComponent(path));
+  }
+
+  if (!(await ownedDiagram(c.env, id, user))) {
+    return c.text("This diagram is unavailable to your account.", 403);
+  }
+
+  if (c.req.query("k") !== undefined) {
+    return c.redirect(path);
+  }
+
+  const page = await c.env.ASSETS.fetch(new URL("/", c.req.url));
+
+  const response = new Response(page.body, page);
+  response.headers.set("Cache-Control", "private, no-store");
+  response.headers.set("Referrer-Policy", "no-referrer");
+
+  return response;
+});
 
 app.post("/api/auth/logout", (c) => browserLogout(c.req.raw, c.env));
 
@@ -83,7 +119,7 @@ app.get("/.well-known/openai-apps-challenge", (c) => {
 app.get("/api/templates", async (c) => {
   c.header("Cache-Control", "no-store");
 
-  return c.json(await listTemplates(c.env, (await browserUser(c.req.raw, c.env)) ?? undefined));
+  return c.json(await listTemplates(c.env, await requireBrowserUser(c.req.raw, c.env)));
 });
 
 app.use("/api/*", async (c, next) => {
@@ -107,7 +143,7 @@ app.post("/api/diagrams", zValidator("json", createBody), async (c) => {
   const userId = await requireBrowserUser(c.req.raw, c.env);
   const d = await createDiagram(c.env, name, template === "" ? undefined : template, userId);
 
-  return c.json({ ...d, link: shareLink(new URL(c.req.url).origin, d.id, d.key) });
+  return c.json({ ...d, link: diagramUrl(new URL(c.req.url).origin, d.id) });
 });
 
 // Owner-authenticated route also permits retrying interrupted erasure after links revoke.
@@ -119,17 +155,27 @@ app.delete("/api/diagrams/:id{[A-Za-z0-9_-]+}", async (c) => {
   return c.body(null, 204);
 });
 
-// Both route groups require a capability key, including requests to unknown subpaths.
+// Both route groups require the signed-in owner, including requests to unknown subpaths.
 const authorizeDiagram: MiddlewareHandler<WorkerEnv> = async (c, next) => {
   const id = requiredValue(c.req.param("id"), 'c.req.param("id")');
-  const diagram = await verifyKey(c.env, id, c.req.query("k"));
+  const user = await requireBrowserUser(c.req.raw, c.env);
+
+  if (c.req.header("Upgrade")?.toLowerCase() === "websocket") {
+    requireSameOrigin(c.req.raw);
+  }
+
+  const diagram = await ownedDiagram(c.env, id, user);
 
   if (!diagram) {
-    return c.json({ error: "invalid link" }, 403);
+    return c.json({ error: "Diagram unavailable" }, 403);
   }
 
   if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
     await takeBudget(c.env, `board-write:${id}`, 120);
+  }
+
+  if (c.req.path.startsWith("/api/")) {
+    c.header("Cache-Control", "private, no-store");
   }
 
   c.set("diagram", diagram);

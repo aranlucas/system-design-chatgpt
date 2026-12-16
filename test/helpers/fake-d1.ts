@@ -169,7 +169,7 @@ type OwnerRow = { user_id: string };
 
 type AccessRow = { access_key: string };
 
-type LibraryResult = { id: string; name: string; key: string | null; createdAt: number };
+type LibraryResult = { id: string; name: string; createdAt: number };
 
 type TemplateResult = { id: string; name: string; description: string | null };
 
@@ -467,7 +467,7 @@ export class FakeD1 {
     throw new Error(`FakeD1.first: unsupported SQL: ${sql}`);
   }
   private all(sql: string, p: unknown[]): DatabaseRow[] {
-    if (sql.includes("FROM diagrams d LEFT JOIN diagram_library")) {
+    if (sql.includes("FROM diagrams d")) {
       const hasCursor = sql.includes("(d.created_at, d.id) <");
       const [time, id] = hasCursor ? cursorParamsSchema.parse(p.slice(1, 3)) : [0, ""];
       const limit = z.number().parse(p.at(-1));
@@ -481,7 +481,6 @@ export class FakeD1 {
         .map((d) => ({
           id: d.id,
           name: d.name,
-          key: this.library.get(d.id) ?? null,
           createdAt: d.created_at,
         }));
     }

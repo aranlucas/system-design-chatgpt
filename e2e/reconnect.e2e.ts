@@ -8,6 +8,7 @@ test("reconnect resends a local element missing from the server receipt", async 
   browser,
 }) => {
   await browser.addInitScript(`
+    history.replaceState(null, "", "/d/reconnect123");
     window.__updates = [];
     class Socket extends EventTarget {
       static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
@@ -33,7 +34,7 @@ test("reconnect resends a local element missing from the server receipt", async 
     }
     window.WebSocket = Socket;
   `);
-  await app.open("/d/reconnect123?k=fixture");
+  await app.open("/");
   await expect
     .poll(() =>
       browser.evaluate(

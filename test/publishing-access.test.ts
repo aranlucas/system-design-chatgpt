@@ -4,11 +4,11 @@ import { requiredTestValue } from "@test/helpers/required-test-value.ts";
 import { createdSchema, librarySchema } from "@test/helpers/response-schemas.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker from "@/worker/index.ts";
-import { createDiagram, listTemplates, saveAsTemplate, verifyKey } from "@/worker/store.ts";
+import { createDiagram, listTemplates, saveAsTemplate, ownedDiagram } from "@/worker/store.ts";
 import { readBounded, takeBudget } from "@/worker/request-limits.ts";
 import { makeEnv, testCtx, type TestEnv } from "@test/helpers/fakes.ts";
 
-type Created = { id: string; key: string };
+type Created = { id: string };
 
 type Library = { items: Created[] };
 
@@ -32,6 +32,70 @@ function request(env: TestEnv, path: string, token?: string, init: RequestInit =
 afterEach(() => vi.unstubAllGlobals());
 
 describe("public service access boundaries", () => {
+  it.each([
+    ["GET", ""],
+    ["DELETE", ""],
+    ["GET", "/files/picture"],
+    ["PUT", "/files/picture"],
+    ["POST", "/rename"],
+    ["GET", "/snapshots"],
+    ["POST", "/snapshots"],
+    ["POST", "/restore"],
+    ["POST", "/tidy"],
+    ["POST", "/template"],
+    ["GET", "socket"],
+    ["DELETE", "socket"],
+  ])("requires the owner for %s %s even with an old key", async (method, suffix) => {
+    const env = makeEnv();
+    const board = await createDiagram(env.env, "Private", undefined, "subject1");
+    env.db.library.set(board.id, "legacy");
+    const path = suffix === "socket" ? `/ws/${board.id}` : `/api/d/${board.id}${suffix}`;
+    const url = path + "?k=legacy";
+    const bob = session(env.env, "subject2");
+
+    expect((await request(env, url, undefined, { method })).status).toBe(401);
+    expect((await request(env, url, bob, { method })).status).toBe(403);
+  });
+
+  it("protects old and new canvas URLs and returns only to the clean local path", async () => {
+    const env = makeEnv();
+    const board = await createDiagram(env.env, "Private", undefined, "subject1");
+    const path = `/d/${board.id}`;
+    const old = path + "?k=secret&returnTo=https://other.example";
+    const bob = session(env.env, "subject2");
+    const alice = session(env.env, "subject1");
+    env.env.ASSETS.fetch = () => Promise.resolve(new Response("editor"));
+
+    expect((await request(env, "/api/templates")).status).toBe(401);
+
+    await Promise.all(
+      [path, old].map(async (url) => {
+        const response = await request(env, url);
+        expect(response.status).toBe(302);
+        expect(response.headers.get("location")).toBe(
+          "/api/auth/login?returnTo=" + encodeURIComponent(path),
+        );
+        expect((await request(env, url, bob)).status).toBe(403);
+      }),
+    );
+
+    expect((await request(env, old, alice)).headers.get("location")).toBe(path);
+    expect(await (await request(env, path, alice)).text()).toBe("editor");
+  });
+
+  it.each([
+    "//other.example",
+    "https://other.example",
+    "/d/../other",
+    String.raw`/\other.example`,
+    "/d/board123?next=//other",
+  ])("rejects unsafe login return path %s", async (target) => {
+    const env = makeEnv();
+    expect(
+      (await request(env, "/api/auth/login?returnTo=" + encodeURIComponent(target))).status,
+    ).toBe(400);
+  });
+
   it("requires sign-in for creation and listing and isolates users' libraries", async () => {
     const env = makeEnv();
     const alice = session(env.env, "subject1");
@@ -66,13 +130,9 @@ describe("public service access boundaries", () => {
 
     expect(aliceLibrary.items.map((item) => item.id)).toEqual([board.id]);
     expect(bobLibrary.items).toEqual([]);
-    // Explicit collaboration remains possible without sign-in.
-    expect((await request(env, `/api/d/${board.id}?k=${board.key}`)).status).toBe(200);
-    expect((await request(env, `/api/d/${board.id}?k=wrong`, bob)).status).toBe(403);
-    expect(
-      (await request(env, `/api/d/${board.id}?k=${board.key}`, bob, { method: "DELETE" })).status,
-    ).toBe(403);
-    expect(await verifyKey(env.env, board.id, board.key)).not.toBeNull();
+    expect(board).not.toHaveProperty("key");
+    expect(aliceLibrary.items[0]).not.toHaveProperty("key");
+    expect((await request(env, `/api/d/${board.id}?k=old`, alice)).status).toBe(200);
   });
 
   it("keeps unowned legacy boards out of every authenticated library", async () => {
@@ -86,7 +146,7 @@ describe("public service access boundaries", () => {
 
     expect(library.items).toEqual([]);
     expect(env.db.library.has(legacy.id)).toBe(false);
-    expect(await verifyKey(env.env, legacy.id, legacy.key)).not.toBeNull();
+    expect(await ownedDiagram(env.env, legacy.id, "subject1")).toBeNull();
   });
 
   it("permanently erases board content and permits an owner to retry cleanup", async () => {
@@ -98,7 +158,7 @@ describe("public service access boundaries", () => {
     await env.bucket.put("files/other-board/picture", "keep");
     const deleted = await request(env, `/api/diagrams/${board.id}`, token, { method: "DELETE" });
     expect(deleted.status).toBe(204);
-    expect(await verifyKey(env.env, board.id, board.key)).toBeNull();
+    expect(await ownedDiagram(env.env, board.id, "subject1")).toBeNull();
     expect(env.db.diagrams.has(board.id)).toBe(false);
     expect(env.db.snapshots.some((row) => row.diagram_id === board.id)).toBe(false);
     expect([...env.bucket.objects.keys()].some((key) => key.includes(`/${board.id}/`))).toBe(false);

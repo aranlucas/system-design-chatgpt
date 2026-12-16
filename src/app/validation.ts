@@ -1,7 +1,6 @@
 /** Small frontend boundary guards keep the home route within its existing bundle budget. */
 export interface CreatedDiagram {
   id: string;
-  key: string;
   name: string;
 }
 
@@ -54,8 +53,6 @@ export function isCreatedDiagram(value: unknown): value is CreatedDiagram {
     value !== null &&
     "id" in value &&
     isText(value.id) &&
-    "key" in value &&
-    isText(value.key) &&
     "name" in value &&
     isText(value.name)
   );

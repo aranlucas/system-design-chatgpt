@@ -24,7 +24,7 @@ codex mcp add system-design --url https://system-design-chatgpt.localhost/mcp
 ```
 
 Substitute the worktree origin when applicable. Approve the OAuth flow, then tell the
-agent “join” with a board's share link. Use your deployment origin for a hosted server.
+agent “join” with your diagram URL. Use your deployment origin for a hosted server.
 
 ## Cloudflare resources and deployment
 
@@ -77,11 +77,16 @@ Logout only clears the local session. Leave post-logout URLs empty. Set
 to each environment's D1 before enabling sign-in. The existing OAuth KV remains
 the MCP grant store. No shared-auth MCP resource registration is required.
 
+### Before merging
+
+Share links stop working as credentials. Everyone who used one, including interviewers,
+needs a shared-auth account from the operator. Only the mapped owner can open a
+board. There is no additional diagram allowlist. Verify ownership before cutover.
 Every owner and MCP user needs a shared Auth account. For a missing account,
 an operator in the Auth checkout sets `D1_ACCOUNT_ID`, `D1_DATABASE_ID` and
 `D1_API_TOKEN` for Auth's database and runs
 `pnpm run create-user person@example.test "Display Name"` without `--admin`.
-Save the generated password securely. Link-only collaborators need no account.
+Save the generated password securely.
 
 ### Migrate ownership
 
@@ -100,6 +105,16 @@ Review counts on a local copy, then review and apply the generated updates to
 the matching D1 at cutover. Repeat per environment. Updates are idempotent and
 include private templates. Unmapped rows stay private. Do not migrate sessions,
 grants or subscriptions. Users sign in again, reconnect MCP and resubscribe.
+
+### After merging
+
+Share links no longer grant access. Anyone who used one needs a shared-auth account
+from the operator and must own the diagram. Have users sign in again and bookmark
+`/d/<id>`. Old URLs drop the secret at sign-in. Unowned boards remain inaccessible
+until the operator verifies and assigns ownership. Existing key hashes and library
+keys stay in D1 and are ignored. No token cleanup migration is required.
+Retire the dedicated GitHub OAuth apps and remove `GITHUB_CLIENT_ID` and
+`GITHUB_CLIENT_SECRET` from Worker settings and local files.
 
 ## Local checks
 
