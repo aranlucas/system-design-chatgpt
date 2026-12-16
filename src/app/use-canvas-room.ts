@@ -51,6 +51,7 @@ export function useCanvasRoom(id: string) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   const [name, setName] = useState("…");
   const [peers, setPeers] = useState(1);
+  const [closedReason, setClosedReason] = useState<string>();
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     if (loaded) {
@@ -148,7 +149,7 @@ export function useCanvasRoom(id: string) {
   const socket = useWebSocket(wsUrl, undefined, {
     enabled: !!api,
     maxEnqueuedMessages: 0,
-    shouldReconnectOnClose: (event) => event.code !== 1008, // 1008: diagram deleted
+    shouldReconnectOnClose: (event) => event.code !== 1008, // Policy closures require explicit recovery.
     onOpen: () => {
       // Sending before init would replay the same edit when init resets synced.
       receivedInit.current = false;
@@ -165,7 +166,15 @@ export function useCanvasRoom(id: string) {
       collaborators.current.clear();
       api?.updateScene({ collaborators: new Map() });
 
-      if (event.code === 1008 || offline.current) {
+      if (event.code === 1008) {
+        receivedInit.current = false;
+        api?.setToast(null);
+        setClosedReason(event.reason || "Sign in again");
+
+        return;
+      }
+
+      if (offline.current) {
         return;
       }
 
@@ -369,6 +378,7 @@ export function useCanvasRoom(id: string) {
     name,
     setName,
     loaded,
+    closedReason,
     peers,
     heart,
     sendPresence,

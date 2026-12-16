@@ -338,6 +338,8 @@ window.addEventListener("message", (event: MessageEvent<unknown>) => {
 
   if (event.data.type === "system-design.library") {
     showLibrary();
+  } else if (event.data.type === "system-design.reopen") {
+    void openDiagram(activeDiagram, activeName).catch(errorMessage);
   } else if (event.data.type === "system-design.ready") {
     editorReady = true;
     sendTheme();

@@ -4,7 +4,7 @@
 // Resource URIs are host cache keys; keep this experiment separate from the old view.
 export const VIEW_URI = "ui://system-design-canvas/diagram-extensions-v1.html";
 
-export const WORKSPACE_URI = "ui://system-design-canvas/workspace-v1.html";
+export const WORKSPACE_URI = "ui://system-design-canvas/workspace-v2.html";
 
 type ViewKind = "diagram" | "workspace";
 

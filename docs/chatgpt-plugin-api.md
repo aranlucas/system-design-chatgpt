@@ -27,13 +27,19 @@ once within 60 seconds. The resulting partitioned cookie covers only that
 diagram and is independent of the browser login. See [setup](setup.md) for
 session lifetimes and the required D1 migration.
 
+Workspace v2 replaces cached share-key clients. When authorization ends, the
+canvas becomes read-only. Download a local copy before reopening to preserve
+unsaved changes. The workspace validates the requesting frame and origin and
+requests a new ticket for its active diagram. Browser users can sign in again
+in a new tab while keeping the original canvas open.
+
 The chooser sits outside the drawing surface because Excalidraw's library is for
 reusable artwork. Editor actions use Excalidraw menus. **All diagrams** returns to
 the chooser. **Use selection in chat** attaches diagram/selection context through the
 standard MCP Apps bridge when supported, without sending a chat message. Origin-
 and source-checked messages carry theme and selection between workspace and editor.
 
-The workspace resource is `ui://system-design-canvas/workspace-v1.html`; the inline
+The workspace resource is `ui://system-design-canvas/workspace-v2.html`; the inline
 preview is `ui://system-design-canvas/diagram-extensions-v1.html`. Both are
 `text/html;profile=mcp-app` bundles from `pnpm build:view`. The workspace advertises
 fullscreen; the preview supports inline/fullscreen. Preview images and embeds remain

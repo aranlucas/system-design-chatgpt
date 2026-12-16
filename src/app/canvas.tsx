@@ -10,6 +10,7 @@ import {
   Footer,
   LiveCollaborationTrigger,
   MainMenu,
+  serializeAsJSON,
   Sidebar,
   WelcomeScreen,
 } from "@excalidraw/excalidraw";
@@ -185,6 +186,7 @@ export function Canvas({ id }: CanvasProps) {
     name,
     setName,
     loaded,
+    closedReason,
     peers,
     heart,
     sendPresence,
@@ -224,6 +226,25 @@ export function Canvas({ id }: CanvasProps) {
   const tidy = () => tidyDiagram(api, id, flash);
   const diagramLink = linkFor(id);
 
+  const downloadCopy = () => {
+    if (!api) {
+      return;
+    }
+
+    const scene = serializeAsJSON(
+      api.getSceneElements(),
+      api.getAppState(),
+      api.getFiles(),
+      "local",
+    );
+
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([scene], { type: "application/json" }));
+    link.download = id + ".excalidraw";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+
   const copy = (text: string, what: string) => {
     navigator.clipboard
       .writeText(text)
@@ -231,8 +252,8 @@ export function Canvas({ id }: CanvasProps) {
       .catch((failure) => flash(errorMessage(failure)));
   };
 
-  return (
-    <div className="canvas-wrap">
+  const editor = (
+    <div className="canvas-wrap" inert={Boolean(closedReason)}>
       {heart && (
         <output
           key={heart.startedAt}
@@ -249,6 +270,7 @@ export function Canvas({ id }: CanvasProps) {
         </output>
       )}
       <Excalidraw
+        viewModeEnabled={closedReason ? true : undefined}
         onExcalidrawAPI={setApi}
         name={name}
         isCollaborating={peers > 1}
@@ -424,6 +446,42 @@ export function Canvas({ id }: CanvasProps) {
         </DefaultSidebar>
       </Excalidraw>
     </div>
+  );
+
+  return (
+    <>
+      {closedReason && (
+        <div role="alert" className="canvas-closed">
+          <span>
+            {closedReason === "Sign in again" ? "Your editor session ended." : closedReason + "."}{" "}
+            Read-only. Download any unsaved changes before reopening.
+          </span>
+          <button type="button" onClick={downloadCopy}>
+            Download local copy
+          </button>
+          {closedReason === "Sign in again" &&
+            (embeddedOrigin && window.parent !== window ? (
+              <button
+                type="button"
+                onClick={() =>
+                  window.parent.postMessage({ type: "system-design.reopen" }, embeddedOrigin)
+                }
+              >
+                Reopen diagram
+              </button>
+            ) : (
+              <a
+                href={"/api/auth/login?returnTo=" + encodeURIComponent("/d/" + id)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Sign in again
+              </a>
+            ))}
+        </div>
+      )}
+      {editor}
+    </>
   );
 }
 
