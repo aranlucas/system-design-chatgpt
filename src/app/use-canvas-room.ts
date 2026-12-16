@@ -144,13 +144,58 @@ export function useCanvasRoom(id: string) {
   const { uploadFiles, fetchFiles } = useCanvasFiles(apiRef, id, flash);
 
   // ---------- connection ----------
+  const accessProbe = useRef<AbortController | null>(null);
+
+  const cancelProbe = () => {
+    accessProbe.current?.abort();
+    accessProbe.current = null;
+  };
+
+  const recover = (reason: string) => {
+    cancelProbe();
+    receivedInit.current = false;
+    api?.setToast(null);
+    setClosedReason(reason || "Sign in again");
+  };
+
+  // Browsers hide the upgrade response. PartySocket can also turn an error
+  // into a synthetic 1000 close before Chromium delivers its 1006.
+  const checkAccess = () => {
+    if (accessProbe.current || closedReason) {
+      return;
+    }
+
+    const probe = new AbortController();
+    accessProbe.current = probe;
+
+    void fetch(`/api/d/${id}`, { signal: probe.signal, cache: "no-store" })
+      .then((response) => {
+        if (!probe.signal.aborted && (response.status === 401 || response.status === 403)) {
+          ws.current?.close();
+          recover("Sign in again");
+        }
+
+        return response.body?.cancel();
+      })
+      .finally(() => {
+        if (accessProbe.current === probe) {
+          accessProbe.current = null;
+        }
+      })
+      .catch(() => {
+        // Offline or superseded by a new connection. Leave backoff to PartySocket.
+      });
+  };
+
   // partysocket reconnects with backoff; messages sent while offline are dropped (not
   // queued) because the room re-sends a full init and flush() re-diffs on reconnect.
   const socket = useWebSocket(wsUrl, undefined, {
-    enabled: !!api,
+    enabled: !!api && !closedReason,
     maxEnqueuedMessages: 0,
     shouldReconnectOnClose: (event) => event.code !== 1008, // Policy closures require explicit recovery.
+    onError: checkAccess,
     onOpen: () => {
+      cancelProbe();
       // Sending before init would replay the same edit when init resets synced.
       receivedInit.current = false;
 
@@ -167,11 +212,13 @@ export function useCanvasRoom(id: string) {
       api?.updateScene({ collaborators: new Map() });
 
       if (event.code === 1008) {
-        receivedInit.current = false;
-        api?.setToast(null);
-        setClosedReason(event.reason || "Sign in again");
+        recover(event.reason);
 
         return;
+      }
+
+      if (event.code === 1006) {
+        checkAccess();
       }
 
       if (offline.current) {
@@ -304,6 +351,7 @@ export function useCanvasRoom(id: string) {
     ws.current = socket;
 
     return () => {
+      cancelProbe();
       ws.current = null;
     };
   }, [socket]);

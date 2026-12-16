@@ -37,6 +37,7 @@ test("reconnect resends a local element missing from the server receipt", async 
   browser,
   screen,
 }) => {
+  await browser.route("**/api/d/reconnect123", (route) => route.fulfill({ status: 503 }));
   await browser.addInitScript(`
     history.replaceState(null, "", "/d/reconnect123");
 ${socketFixture}
@@ -161,3 +162,45 @@ test("an expired embedded editor asks its host to reopen the current diagram", a
   );
   await expect.poll(() => browser.evaluate("window.__lastMessage")).toBe("system-design.reopen");
 });
+
+for (const status of [401, 403]) {
+  test(`a rejected reconnect freezes the editor when diagram access returns ${status}`, async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    if (status === 403) {
+      await browser.route("**/api/d/reconnect123", (route) => route.fulfill({ status }));
+    }
+
+    await browser.addInitScript(`
+      history.replaceState(null, "", "/d/reconnect123");
+      window.NativeSocket = window.WebSocket;
+      ${socketFixture}
+    `);
+    await app.open("/");
+    await expect
+      .poll(() => browser.evaluate("document.title.includes('Reconnect board')"))
+      .toBe(true);
+
+    // Let the local worker reject Chromium's real, unauthenticated upgrade.
+    // A normal disconnect starts the retry without triggering an access probe.
+    await browser.evaluate(`() => {
+      window.WebSocket = class extends window.NativeSocket {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener('close', event => window.__upgradeClose = event.code);
+        }
+      };
+      window.__socket.close();
+      window.__socket.dispatchEvent(new CloseEvent('close', { code: 1001 }));
+    }`);
+    await expect.poll(() => browser.evaluate("window.__upgradeClose")).toBe(1006);
+    await expect(screen.getByRole("alert")).toBeVisible();
+    await expect(screen.getByRole("link", { name: "Sign in again" })).toBeVisible();
+    await expect(screen.getByRole("button", { name: "Download local copy" })).toBeVisible();
+    await expect
+      .poll(() => browser.evaluate("window.excalidrawAPI.getAppState().viewModeEnabled"))
+      .toBe(true);
+  });
+}
