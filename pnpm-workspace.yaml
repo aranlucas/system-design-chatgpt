@@ -24,6 +24,7 @@ minimumReleaseAgeExclude:
   - "@oxlint/plugins@1.88.0"
   - "@excalidraw/mermaid-to-excalidraw@2.3.0"
 overrides:
+  "ws@>=8.0.0 <8.23.2": "^8.23.2"
   "lodash-es@>=4 <4.18.1": 4.18.1
   "nanoid@>=3 <3.3.19": 3.3.19
   "nanoid@>=4 <5.1.16": 5.1.16
