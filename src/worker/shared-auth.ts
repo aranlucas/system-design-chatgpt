@@ -10,6 +10,15 @@ const issuer = "https://auth.aranlucas.workers.dev/api/auth";
 
 const scopes = ["openid", "profile", "email"];
 
+const idTokenClaims = z.object({
+  iss: z.literal(issuer),
+  sub: z.string().refine(validSubject),
+  email: z.string().min(1),
+  email_verified: z.boolean().optional(),
+  name: z.string().nullish(),
+  picture: z.string().nullish(),
+});
+
 export function configured(env: Env) {
   return Boolean(
     env.AUTH_CLIENT_ID && env.AUTH_CLIENT_SECRET && env.BETTER_AUTH_SECRET?.length >= 32,
@@ -45,24 +54,33 @@ function auth(request: Request, env: Env, interactive = false) {
                 scopes,
                 requireIdTokenVerification: true,
                 disableProviderLogout: true,
-                accountSubject: ({ profile, tokens }) => {
-                  const sub = z.string().safeParse(profile.sub).data;
-
-                  // Better Auth verifies signature and nonce using discovery.
-                  // Independently restrict the verified token before linking a subject.
-                  if (
-                    !tokens.idToken ||
-                    decodeProtectedHeader(tokens.idToken).alg !== "RS256" ||
-                    decodeJwt(tokens.idToken).iss !== issuer ||
-                    !scopes.every((scope) => tokens.scopes?.includes(scope)) ||
-                    !sub ||
-                    !validSubject(sub)
-                  ) {
-                    return "";
+                // Better Auth verifies present ID tokens (including nonce) before
+                // this hook. Override its UserInfo fallback for missing tokens.
+                getUserInfo: async ({ idToken }) => {
+                  if (!idToken || decodeProtectedHeader(idToken).alg !== "RS256") {
+                    return null;
                   }
 
-                  return sub;
+                  const claims = await idTokenClaims.safeParseAsync(decodeJwt(idToken));
+
+                  if (!claims.success) {
+                    return null;
+                  }
+
+                  const { sub, email, email_verified, name, picture } = claims.data;
+
+                  return {
+                    sub,
+                    email,
+                    emailVerified: email_verified === true,
+                    name: name ?? "",
+                    image: picture ?? undefined,
+                  };
                 },
+                accountSubject: ({ profile, tokens }) =>
+                  scopes.every((scope) => tokens.scopes?.includes(scope))
+                    ? (profile.sub ?? "")
+                    : "",
               },
             ],
           }),

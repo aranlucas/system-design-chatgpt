@@ -31,6 +31,16 @@ async function login(fault = "", mcp = false) {
   const issuer = fault === "discovery issuer" ? "https://issuer.example" : expectedIssuer;
   const alg = fault === "RS384" || fault === "ES256" ? fault : "RS256";
   const { publicKey, privateKey } = await (alg === "RS256" ? keys : generateKeyPair(alg));
+
+  const userInfo = vi.fn(() =>
+    Response.json({
+      sub: "subject123",
+      name: "Fallback",
+      email: "fallback@example.com",
+      email_verified: true,
+    }),
+  );
+
   let nonce = "";
   let challenge = "";
   vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
@@ -41,6 +51,7 @@ async function login(fault = "", mcp = false) {
         issuer,
         authorization_endpoint: issuer + "/authorize",
         token_endpoint: issuer + "/token",
+        userinfo_endpoint: issuer + "/userinfo",
         jwks_uri: issuer + "/keys",
         id_token_signing_alg_values_supported: [alg],
       });
@@ -48,6 +59,10 @@ async function login(fault = "", mcp = false) {
 
     if (url.href === issuer + "/keys") {
       return Response.json({ keys: [await exportJWK(publicKey)] });
+    }
+
+    if (url.href === issuer + "/userinfo") {
+      return userInfo();
     }
 
     if (url.href !== issuer + "/token") {
@@ -144,17 +159,22 @@ async function login(fault = "", mcp = false) {
 
   const finish = () => call(path, cookies(start));
 
-  return { finish, call, path, db, destination };
+  return { finish, call, path, db, destination, userInfo };
 }
 
 it("binds PKCE to the browser, rejects replay and revokes the session on logout", async () => {
-  const { finish, call, path, db } = await login();
+  const { finish, call, path, db, userInfo } = await login();
   expect(cookies(await call(path))).not.toContain("session_token=");
   const response = await finish();
   const cookie = cookies(response);
   expect(cookie).toContain("session_token=");
   expect(response.headers.get("set-cookie")).toContain("HttpOnly");
   expect(response.headers.get("set-cookie")).toContain("Secure");
+  expect(userInfo).not.toHaveBeenCalled();
+  expect(db.prepare("SELECT name, email FROM user").get()).toEqual({
+    name: "Test",
+    email: "test@example.com",
+  });
   expect(db.prepare("SELECT accountId FROM account").get()?.accountId).toBe("subject123");
   expect(await (await call("/api/auth/session", cookie)).json()).toEqual({ signedIn: true });
   expect(cookies(await finish())).not.toContain("session_token=");
@@ -172,10 +192,17 @@ it.each([
   "signature",
   "scope",
   "nonce",
-  "missing",
 ])("rejects invalid ID token or scope (%s)", async (fault) => {
   const { finish, db } = await login(fault);
   expect(cookies(await finish())).not.toContain("session_token=");
+  expect(db.prepare("SELECT * FROM session").all()).toHaveLength(0);
+});
+
+it("rejects a missing ID token before requesting a valid UserInfo profile", async () => {
+  const { finish, db, userInfo } = await login("missing");
+  expect(cookies(await finish())).not.toContain("session_token=");
+  expect(userInfo).not.toHaveBeenCalled();
+  expect(db.prepare("SELECT * FROM user").all()).toHaveLength(0);
   expect(db.prepare("SELECT * FROM session").all()).toHaveLength(0);
 });
 
