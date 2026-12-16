@@ -53,6 +53,8 @@ jobs:
           runtime: node@26
           install: false
       - run: pnpm install --frozen-lockfile --strict-peer-dependencies
+      - name: Trust the mounted checkout for the browser test server
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: pnpm build
       - run: pnpm exec e2e run
       - name: Upload browser reports and failure evidence
