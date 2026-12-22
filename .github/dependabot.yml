@@ -1,15 +1,4 @@
 version: 2
-updates:
-  - package-ecosystem: github-actions
-    directory: /
-    patterns:
-      - "*"
-    multi-ecosystem-group: weekly-dependencies
-  - package-ecosystem: npm
-    directory: /
-    patterns:
-      - "*"
-    multi-ecosystem-group: weekly-dependencies
 multi-ecosystem-groups:
   weekly-dependencies:
     schedule:
@@ -17,4 +6,16 @@ multi-ecosystem-groups:
       day: thursday
       time: "06:00"
       timezone: America/Los_Angeles
-    open-pull-requests-limit: 1
+updates:
+  - package-ecosystem: npm
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: weekly-dependencies
+    ignore:
+      # Pinned to an Excalidraw main-branch build, which Dependabot can't order. Bump by hand.
+      - dependency-name: "@excalidraw/excalidraw"
+        versions: ["< 0.19.0"]
+  - package-ecosystem: github-actions
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: weekly-dependencies
