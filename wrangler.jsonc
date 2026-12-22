@@ -8,7 +8,7 @@
   "build": { "command": "pnpm build:view && vite build" },
   "assets": {
     // Vite plugin v2 emits the client here; legacy Workers Builds still invoke Wrangler.
-    "directory": "./.cloudflare/output/v0/workers/default/assets",
+    "directory": "./.cloudflare/output/v1/workers/default/assets",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     // Everything the OAuth provider owns must reach the Worker, or the SPA
