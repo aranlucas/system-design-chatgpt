@@ -284,7 +284,9 @@ function DiagramLibrary({ signedIn, checkingSession, requestError }: DiagramLibr
         <button
           type="button"
           disabled={diagrams.isFetching}
-          onClick={() => void diagrams.fetchNextPage()}
+          onClick={() => {
+            diagrams.fetchNextPage().catch(() => {});
+          }}
         >
           {diagrams.isFetchingNextPage ? "Loading…" : "Load more diagrams"}
         </button>

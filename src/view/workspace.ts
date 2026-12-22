@@ -299,9 +299,13 @@ select.addEventListener("change", () => {
   }
 });
 
-refresh.addEventListener("click", () => void loadLibrary());
+refresh.addEventListener("click", () => {
+  loadLibrary().catch(errorMessage);
+});
 
-more.addEventListener("click", () => void loadLibrary(true));
+more.addEventListener("click", () => {
+  loadLibrary(true).catch(errorMessage);
+});
 
 function showLibrary() {
   navigationVersion++;
@@ -356,7 +360,9 @@ window.addEventListener("message", (event: MessageEvent<unknown>) => {
   }
 });
 
-window.addEventListener("pagehide", () => void app.close());
+window.addEventListener("pagehide", () => {
+  app.close().catch(errorMessage);
+});
 
 async function start() {
   await app.connect();

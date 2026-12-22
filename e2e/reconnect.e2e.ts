@@ -121,7 +121,7 @@ test("an expired embedded editor asks its host to reopen the current diagram", a
   app,
   browser,
 }) => {
-  const html = readFileSync(".cloudflare/output/v0/workers/default/assets/index.html", "utf8");
+  const html = readFileSync(".cloudflare/output/v1/workers/default/assets/index.html", "utf8");
   await browser.route("**/d/reconnect123?*", (route) =>
     route.fulfill({
       contentType: "text/html",
