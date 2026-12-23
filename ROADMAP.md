@@ -1,6 +1,6 @@
 # System Design for ChatGPT feature roadmap
 
-Updated 2026-10-26. Proposed release order, not delivery dates or evidence of customer demand. Targets below are pilot decision gates, not measured results.
+Updated 2026-12-23. Proposed release order, not delivery dates or evidence of customer demand. Targets below are pilot decision gates, not measured results.
 
 ## User and outcome
 
