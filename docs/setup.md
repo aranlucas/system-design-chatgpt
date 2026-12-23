@@ -30,10 +30,14 @@ agent “join” with your diagram URL. Use your deployment origin for a hosted 
 
 ## Cloudflare resources and deployment
 
-`cloudflare.config.ts` is used by the current Vite/`cf` build. `wrangler.jsonc` retains
-compatibility routing and bindings for Wrangler. Both contain configured D1/KV IDs;
-for a new deployment, provision your own resources and replace the corresponding IDs
-in both files. The configured bucket names also need to exist in your account.
+`cloudflare.config.ts` is the only Cloudflare configuration; there is no Wrangler config.
+It holds the production bindings, the preview bindings (selected by `ctx.isPreview`), the
+`DiagramRoom` Durable Object and the asset routing that keeps OAuth, MCP, API and WebSocket
+paths on the Worker instead of the SPA fallback. It contains configured D1/KV IDs; for a new
+deployment, provision your own resources and replace them there. The configured bucket
+names also need to exist in your account. After changing bindings, regenerate
+`worker-configuration.d.ts` with `pnpm cf-typegen` (secrets are declared in
+`src/worker/secrets.d.ts`).
 
 Provision matching production and preview resources:
 
