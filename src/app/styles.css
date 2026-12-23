@@ -155,6 +155,32 @@ body,
 .canvas-wrap .excalidraw .Toast {
   bottom: calc(var(--lg-button-size) + 1.75rem);
 }
+/* Unlike a toast, this stays through reconnects and can be clicked. It sits above the toast. */
+.board-full {
+  position: absolute;
+  z-index: var(--zIndex-popup);
+  bottom: calc(var(--lg-button-size) + 5rem);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--default-border-color);
+  border-radius: var(--border-radius-lg);
+  background: var(--island-bg-color);
+  color: var(--text-primary-color);
+  font-family: var(--ui-font);
+  font-size: 0.75rem;
+}
+/* On mobile, .sidebar-trigger is an icon-sized square. */
+.canvas-wrap .excalidraw .board-full .sidebar-trigger {
+  flex-shrink: 0;
+  width: auto;
+  white-space: nowrap;
+}
 /* Excalidraw ships no style for a highlighted menu item; excalidraw.com adds
    this in its own app to make the Command palette item stand out. */
 .canvas-wrap .excalidraw .dropdown-menu-item.highlighted {

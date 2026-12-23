@@ -187,6 +187,7 @@ export function Canvas({ id }: CanvasProps) {
     setName,
     loaded,
     closedReason,
+    boardFull,
     peers,
     heart,
     sendPresence,
@@ -288,6 +289,14 @@ export function Canvas({ id }: CanvasProps) {
           <LiveCollaborationTrigger isCollaborating={peers > 1} onSelect={() => open("share")} />
         )}
       >
+        {boardFull && (
+          <div className="board-full">
+            <output>Diagram is full. Your latest changes are not saved. Reconnecting…</output>
+            <button type="button" className="sidebar-trigger" onClick={downloadCopy}>
+              Download local copy
+            </button>
+          </div>
+        )}
         <MainMenu>
           <MainMenu.Group title={name}>
             <MainMenu.Item onSelect={openRename}>Rename diagram</MainMenu.Item>

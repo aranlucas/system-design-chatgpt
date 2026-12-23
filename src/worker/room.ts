@@ -553,6 +553,10 @@ export class DiagramRoom extends DurableObject<Env> {
           });
         }
 
+        if (msg.confirm) {
+          ws.send(JSON.stringify({ type: "saved" } satisfies ServerMessage));
+        }
+
         break;
       }
 

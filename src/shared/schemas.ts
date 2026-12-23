@@ -66,6 +66,7 @@ export const serverMessageSchema = z.union([
     elements: storedElementsSchema,
     origin: z.enum(["human", "agent", "system"]),
   }),
+  z.object({ type: z.literal("saved") }),
   rpcMessageSchema,
   z.object({ type: z.literal("peers"), count: z.number() }),
   z.object({
