@@ -21,6 +21,11 @@ Measure time from opening the extension to a useful board edit, wrong-board/conf
 
 Collect the baseline before building the first slice. Use voluntary pilot feedback and minimal aggregate events; do not log private content or credentials to measure adoption. If the first workflow is not used again, revisit the problem before adding the later features. Revenue impact is unvalidated.
 
+## Shipped so far
+
+- Edit and version tool results name the board they used. Resuming a board from the sidebar
+  and any behavior in a real ChatGPT host remain to be built and validated.
+
 ## Next shippable slice
 
 Ship the board/conversation identity and resume journey, then test it in the supported host before adding more tools.

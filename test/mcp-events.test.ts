@@ -298,6 +298,71 @@ async function newDiagram(name = "Board") {
   return { ...d, link: diagramUrl("https://design.example", d.id) };
 }
 
+const boardResultSchema = z.object({
+  isError: z.boolean().optional(),
+  content: z.tuple([z.object({ text: z.string() }), z.object({ text: z.string() })]),
+  structuredContent: z.looseObject({ diagram: z.string() }),
+});
+
+/** A successful tool result, in each of the channels a client may read. */
+async function boardResult(name: string, args: Record<string, JsonInput>) {
+  const { result, error } = await rpc("tools/call", { name, arguments: args });
+  expect(error).toBeUndefined();
+  const { isError, content, structuredContent } = boardResultSchema.parse(result);
+  expect(isError).not.toBe(true);
+  expect(JSON.parse(content[1].text)).toEqual(structuredContent);
+
+  return { summary: content[0].text, data: structuredContent };
+}
+
+describe("board identity in edit results", () => {
+  it.each([
+    ["apply_patch", { ops: [{ op: "add_node", label: "API" }] }],
+    ["tidy", {}],
+    ["layout", {}],
+    ["list_snapshots", {}],
+  ])("%s names the board it used", async (tool, args) => {
+    const board = await newDiagram("Payments");
+    await newDiagram("Another board");
+    await requiredTestValue(env.rooms.get(board.id)).applyPatch([{ op: "add_node", label: "Web" }]);
+    const { summary, data } = await boardResult(tool, { diagram: board.link, ...args });
+    expect(summary).toContain('"Payments"');
+    expect(data.diagram).toBe("Payments");
+  });
+
+  it("import_mermaid names the board it drew on", async () => {
+    const board = await newDiagram("Payments");
+    // Only an open canvas tab can convert Mermaid, so stand in for the room's reply.
+    vi.spyOn(requiredTestValue(env.rooms.get(board.id)), "importMermaid").mockResolvedValue({
+      snapshotId: "before",
+      added: 2,
+    });
+
+    const { summary, data } = await boardResult("import_mermaid", {
+      diagram: board.link,
+      source: "graph TD; A-->B",
+    });
+
+    expect(summary).toContain('"Payments"');
+    expect(data).toEqual({ diagram: "Payments", snapshotId: "before", added: 2 });
+  });
+
+  it("snapshot and restore name the board without losing the version's own name", async () => {
+    const board = await newDiagram("Payments");
+    const saved = await boardResult("snapshot", { diagram: board.link, name: "Before cache" });
+    expect(saved.summary).toContain('"Payments"');
+    expect(saved.data).toMatchObject({ diagram: "Payments", name: "Before cache" });
+
+    const restored = await boardResult("restore", {
+      diagram: board.link,
+      snapshot_id: z.string().parse(saved.data.id),
+    });
+
+    expect(restored.summary).toContain('"Payments"');
+    expect(restored.data).toMatchObject({ diagram: "Payments", restored: saved.data.id });
+  });
+});
+
 describe("public MCP tool metadata", () => {
   it("registers sidebar and conversation entrypoints in the Extensions wire metadata", async () => {
     expect(WORKSPACE_URI).toBe("ui://system-design-canvas/workspace-v2.html");
