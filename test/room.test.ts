@@ -3,9 +3,10 @@ import { z } from "zod";
 import { elementAttribute } from "@/shared/element-attributes.ts";
 import { requiredTestValue } from "@test/helpers/required-test-value.ts";
 import { storedElementSchema, serverMessageSchema } from "@/shared/schemas.ts";
-// DiagramRoom on fake storage: ops layer, snapshots, merge rule, presence.
+// DiagramRoom on real D1 SQL and fake room/R2 storage: ops layer, snapshots, merge rule, presence.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AGENT_STROKE, type El, type ClientMessage } from "@/shared/protocol.ts";
+import { MAX_SCENE_ELEMENTS } from "@/worker/request-limits.ts";
 import { DiagramRoom, TOMBSTONE_TTL_MS } from "@/worker/room.ts";
 import { makeEnv, makeRoom, makeRoomCtx, makeWs } from "@test/helpers/fakes.ts";
 import { strictFake } from "@test/helpers/strict-fake.ts";
@@ -49,8 +50,7 @@ const collect = (room: DiagramRoom, now: number) => room["collectTombstones"](no
 async function roomWithDelete() {
   const { env } = makeEnv();
   const ctx = makeRoomCtx();
-  const room = new DiagramRoom(ctx.ctx, env);
-  await room.init("d", "D");
+  const room = await makeRoom(env, "d", "D", ctx.ctx);
 
   const out = await room.applyPatch(
     [
@@ -84,8 +84,7 @@ describe("DiagramRoom ops layer", () => {
     async (winner) => {
       const { env } = makeEnv();
       const ctx = makeRoomCtx();
-      const room = new DiagramRoom(ctx.ctx, env);
-      await room.init("duplicates", "Duplicates");
+      const room = await makeRoom(env, "duplicates", "Duplicates", ctx.ctx);
       const peer = makeWs();
       ctx.addWs(peer);
       const best = { ...rect("same", 300, 20), ...winner };
@@ -108,8 +107,7 @@ describe("DiagramRoom ops layer", () => {
   it("deactivation closes active tabs, rejects reconnects and ignores late edits", async () => {
     const { env } = makeEnv();
     const ctx = makeRoomCtx();
-    const room = new DiagramRoom(ctx.ctx, env);
-    await room.init("deleted-room", "Deleted");
+    const room = await makeRoom(env, "deleted-room", "Deleted", ctx.ctx);
     const ws = makeWs();
     const close = vi.fn();
     ws.close = close;
@@ -293,6 +291,37 @@ describe("DiagramRoom ops layer", () => {
     expect(await positions()).toEqual(before);
   });
 
+  it("keeps a named checkpoint listed and restorable after a session of agent edits", async () => {
+    const { env } = makeEnv();
+    const room = await makeRoom(env);
+    let time = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (time += 1));
+
+    try {
+      const checkpoint = await room.snapshot("baseline before scaling");
+
+      for (let i = 0; i < 31; i++) {
+        // oxlint-disable-next-line no-await-in-loop -- each edit snapshots the previous one
+        await room.applyPatch([{ op: "add_node", label: `Node ${i}` }]);
+      }
+
+      const latest = await room.snapshot("after scaling");
+      const listed = await room.listSnapshots();
+      expect(listed.filter((s) => s.kind === "named").map((s) => s.id)).toEqual([
+        latest.id,
+        checkpoint.id,
+      ]);
+      expect(listed.filter((s) => s.kind === "auto")).toHaveLength(30);
+      const times = listed.map((s) => s.createdAt);
+      expect(times).toEqual(times.toSorted((a, b) => b - a));
+
+      await room.restore(checkpoint.id);
+      expect((await graphOf(room)).nodes ?? []).toHaveLength(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("snapshots restore and undo", async () => {
     const { env } = makeEnv();
     const room = await makeRoom(env);
@@ -349,8 +378,7 @@ describe("failed batch persistence", () => {
     async (author) => {
       const { env } = makeEnv();
       const { ctx, sql, addWs } = makeRoomCtx();
-      const room = new DiagramRoom(ctx, env);
-      await room.init("d", "D");
+      const room = await makeRoom(env, "d", "D", ctx);
       await room.applyPatch(
         [
           { op: "add_node", ref: "a", label: "API" },
@@ -439,8 +467,7 @@ describe("concurrent-edit merge rule", () => {
     const legacy = makeWs();
     legacy.serializeAttachment({ sid: "legacy", selection: [], focusedAt: 0 });
     addWs(legacy);
-    const room = new DiagramRoom(ctx, env);
-    await room.init("d", "D");
+    const room = await makeRoom(env, "d", "D", ctx);
     await room.webSocketMessage(
       legacy,
       JSON.stringify({ type: "update", elements: [rect("old", 0, 0)] }),
@@ -454,8 +481,7 @@ describe("concurrent-edit merge rule", () => {
   it("broadcasts human updates to the other tabs", async () => {
     const { env } = makeEnv();
     const { ctx, addWs } = makeRoomCtx();
-    const room = new DiagramRoom(ctx, env);
-    await room.init("d", "D");
+    const room = await makeRoom(env, "d", "D", ctx);
     const ws1 = makeWs();
     const ws2 = makeWs();
     addWs(ws1);
@@ -465,6 +491,37 @@ describe("concurrent-edit merge rule", () => {
     expect(ws1.sent).toHaveLength(0);
     expect(ws2.sent).toHaveLength(1);
     expect(JSON.parse(ws2.sent[0])).toMatchObject({ type: "update", origin: "human" });
+  });
+});
+
+describe("rejected canvas messages", () => {
+  // 1008 is final for the tab, so it must stay reserved for a deleted board or lost sign-in.
+  it("closes with a recoverable code when a message is invalid", async () => {
+    const { env } = makeEnv();
+    const room = await makeRoom(env);
+    const ws = makeWs();
+    const close = vi.fn();
+    ws.close = close;
+    await room.webSocketMessage(ws, JSON.stringify({ type: "update", elements: [{ id: "bad" }] }));
+    expect(close).toHaveBeenCalledExactlyOnceWith(4400, "Invalid canvas message");
+    expect(await room.getRaw()).toEqual([]);
+  });
+
+  it("closes with a recoverable code when the board is full", async () => {
+    const { env } = makeEnv();
+    const room = await makeRoom(env);
+    const ws = makeWs();
+    const close = vi.fn();
+    ws.close = close;
+
+    const send = (elements: El[]) =>
+      room.webSocketMessage(ws, JSON.stringify({ type: "update", elements }));
+
+    await send(Array.from({ length: MAX_SCENE_ELEMENTS }, (_, i) => rect(`n${i}`, 0, 0)));
+    expect(close).not.toHaveBeenCalled();
+    await send([rect("one-too-many", 0, 0)]);
+    expect(close).toHaveBeenCalledExactlyOnceWith(4413, "Diagram element limit reached");
+    expect(await room.getRaw()).toHaveLength(MAX_SCENE_ELEMENTS);
   });
 });
 
@@ -479,8 +536,7 @@ async function drawingRoom(env = makeEnv().env) {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
   const ctx = makeRoomCtx();
-  const room = new DiagramRoom(ctx.ctx, env);
-  await room.init("drawing", "Drawing");
+  const room = await makeRoom(env, "drawing", "Drawing", ctx.ctx);
 
   const tab = () => {
     const ws = makeWs();
@@ -581,7 +637,7 @@ describe("canvas update budget", () => {
     const observer = tab();
 
     await send(sender.ws, stroke("offline-d1", 1));
-    expect(sender.close).toHaveBeenCalledWith(1008, expect.any(String));
+    expect(sender.close).toHaveBeenCalledWith(1008, "Sign in again");
     expect(await versionOf("offline-d1")).toBeUndefined();
     expect(observer.ws.sent).toEqual([]);
   });
@@ -591,8 +647,7 @@ describe("presence and tab RPC", () => {
   it("relays cursors, selections and departures to the other tabs as collaborators", async () => {
     const { env } = makeEnv();
     const { ctx, addWs } = makeRoomCtx();
-    const room = new DiagramRoom(ctx, env);
-    await room.init("collab", "Collab");
+    const room = await makeRoom(env, "collab", "Collab", ctx);
 
     const a = makeWs();
     const b = makeWs();
@@ -642,8 +697,7 @@ describe("presence and tab RPC", () => {
   it("broadcasts room name changes to connected tabs", async () => {
     const { env } = makeEnv();
     const { ctx, addWs } = makeRoomCtx();
-    const room = new DiagramRoom(ctx, env);
-    await room.init("rename-test", "Before");
+    const room = await makeRoom(env, "rename-test", "Before", ctx);
 
     const a = makeWs();
     const b = makeWs();
@@ -657,8 +711,7 @@ describe("presence and tab RPC", () => {
   it("focuses only the active subscriber without editing or snapshotting the diagram", async () => {
     const { env } = makeEnv();
     const { ctx, addWs } = makeRoomCtx();
-    const room = new DiagramRoom(ctx, env);
-    await room.init("focus-test", "Focus test");
+    const room = await makeRoom(env, "focus-test", "Focus test", ctx);
     await room.applyPatch([{ op: "add_node", kind: "database" }], "human");
     const before = await room.getRaw();
     const passive = makeWs();
@@ -711,8 +764,7 @@ describe("presence and tab RPC", () => {
   it("echoes the attached tab's selection and viewport", async () => {
     const { env } = makeEnv();
     const { ctx, addWs } = makeRoomCtx();
-    const room = new DiagramRoom(ctx, env);
-    await room.init("d", "D");
+    const room = await makeRoom(env, "d", "D", ctx);
 
     const out = await room.applyPatch(
       [
@@ -822,8 +874,7 @@ describe("tombstone collection", () => {
 
     ctx.sql.elements.set(old.id, JSON.stringify(old));
     const loadedAt = Date.now();
-    const room = new DiagramRoom(ctx.ctx, env);
-    await room.init("d", "D");
+    await makeRoom(env, "d", "D", ctx.ctx);
     expect(ctx.sql.tombstones.get("old")).toBeGreaterThanOrEqual(loadedAt);
 
     const reloaded = new DiagramRoom(ctx.ctx, env);

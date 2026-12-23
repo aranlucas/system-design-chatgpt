@@ -6,8 +6,10 @@ fallback: scene IDs, per-operation results, and snapshot IDs must survive client
 that consume only text. Returning both channels can increase model context usage.
 
 Array results use named object fields (`elements`, `snapshots`, `templates`) so the
-structured value is self-describing. Keep important interpretation alongside the
-data rather than relying on a host to expose a separate prose block.
+structured value is self-describing. Edit and version tools also return the board's
+name as `diagram`, so an edit made through the wrong link is visible. Keep important
+interpretation alongside the data rather than relying on a host to expose a separate
+prose block.
 
 App-only tools serve a different reader. `render_scene` returns
 `{ name, url, elements }` for the preview; `open_canvas` and `list_diagrams` return

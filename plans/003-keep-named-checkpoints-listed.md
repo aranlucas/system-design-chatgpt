@@ -39,6 +39,9 @@ snapshot, delete auto rows beyond a fixed cap (e.g. 50), removing R2 first and t
 the D1 row, and tolerate an R2 object that is already gone. Do not prune `named`
 snapshots.
 
+> **Shipped without retention.** Listings now cap each kind separately. Deleting stored
+> versions stays an owner decision, because `docs/design.md` says there is no retention.
+
 ## Test plan (`test/room.test.ts`)
 
 - Take a named checkpoint, run 40 agent `applyPatch` calls, then check that `listSnapshots()` still contains the named checkpoint and `restore(id)` succeeds.

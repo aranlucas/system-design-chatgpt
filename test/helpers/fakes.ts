@@ -1,7 +1,8 @@
 import type { EditorAccess } from "@/worker/editor-access.ts";
 import { promiseResult } from "@/shared/promise-result.ts";
 import { FakeKV } from "@test/helpers/fake-kv.ts";
-import { FakeD1 } from "@test/helpers/fake-d1.ts";
+import { SQLiteD1 } from "@test/helpers/sqlite-d1.ts";
+import { addAuthTables, authorizeTabs } from "@test/helpers/auth.ts";
 import { FakeR2 } from "@test/helpers/fake-r2.ts";
 import { FakeDOSql } from "@test/helpers/fake-do-sql.ts";
 import { awaitedRpc, type OwnerMethods } from "@test/helpers/awaited-rpc.ts";
@@ -9,16 +10,10 @@ import { d1Adapter } from "@test/helpers/d1-adapter.ts";
 import { strictFake } from "@test/helpers/strict-fake.ts";
 import type { Viewport } from "@/shared/protocol.ts";
 import type { McpPrincipal } from "@/worker/principal.ts";
+import { ensureSchema } from "@/worker/database.ts";
 import { DiagramRoom } from "@/worker/room.ts";
 
 export { FakeKV } from "@test/helpers/fake-kv.ts";
-
-export {
-  FakeD1,
-  type DiagramRow,
-  type SnapshotRow,
-  type EventSubscriptionRow,
-} from "@test/helpers/fake-d1.ts";
 
 export { FakeR2 } from "@test/helpers/fake-r2.ts";
 
@@ -142,15 +137,15 @@ export function makeWs(): InspectableSocket {
 
 export interface TestEnv {
   env: Env;
-  db: FakeD1;
+  db: SQLiteD1;
   bucket: FakeR2;
   rooms: Map<string, DiagramRoom>;
   kv: FakeKV;
 }
 
-/** Env whose ROOM binding serves REAL DiagramRoom instances on fake storage. */
+/** Env whose ROOM binding serves REAL DiagramRoom instances, on real SQL and fake R2/KV. */
 export function makeEnv(): TestEnv {
-  const db = new FakeD1();
+  const db = new SQLiteD1();
   const bucket = new FakeR2();
   const rooms = new Map<string, DiagramRoom>();
   const kv = new FakeKV();
@@ -223,6 +218,11 @@ export function makeEnv(): TestEnv {
     MCP_EVENT_CALLBACK_HOSTS: "receiver.example.com",
   };
 
+  // node:sqlite is synchronous, so the tables exist before this returns. The Worker awaits
+  // the same cached promise, which is where a schema failure surfaces.
+  ensureSchema(env).catch(() => {});
+  addAuthTables(env, db);
+
   return { env, db, bucket, rooms, kv };
 }
 
@@ -246,9 +246,15 @@ export function testPrincipal(overrides: Partial<McpPrincipal> = {}): McpPrincip
   };
 }
 
-/** A live room on throwaway storage (for room-level tests that bypass HTTP). */
-export async function makeRoom(env: Env, id = "test-diagram", name = "Test") {
-  const room = new DiagramRoom(makeRoomCtx().ctx, env);
+/** A live room on throwaway storage that default `makeWs()` tabs may use (bypasses HTTP). */
+export async function makeRoom(
+  env: Env,
+  id = "test-diagram",
+  name = "Test",
+  ctx = makeRoomCtx().ctx,
+) {
+  authorizeTabs(env, id);
+  const room = new DiagramRoom(ctx, env);
   await room.init(id, name);
 
   return room;

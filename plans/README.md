@@ -11,8 +11,8 @@ unless dependencies say otherwise.
 | ---- | -------------------------------------------------------- | -------- | ------ | ---------- | -------------- |
 | 001  | Ordinary drawing never disconnects a canvas tab          | P1       | S      | —          | DONE (this PR) |
 | 002  | Coalesce `diagram.changed` events from human drawing     | P2       | M      | 001        | TODO           |
-| 003  | Named checkpoints stay restorable after many agent edits | P2       | M      | —          | TODO           |
-| 004  | Only a deleted board stops a tab from reconnecting       | P3       | S      | 001        | TODO           |
+| 003  | Named checkpoints stay restorable after many agent edits | P2       | M      | —          | DONE (listing) |
+| 004  | Only a deleted board stops a tab from reconnecting       | P3       | S      | 001        | DONE           |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with reason) | REJECTED (with rationale)
 

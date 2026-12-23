@@ -1,5 +1,14 @@
 # Agent notes
 
+## Prove a change works
+
+Run `pnpm ci:check` before calling a change done. CI and the pre-push hook run the same
+command: typecheck, lint, format, Vitest and build, then browser journeys (about 35 s, no
+secrets). A fresh machine may need Chromium first; see [Local checks](docs/setup.md#local-checks).
+
+It does not cover real OAuth, a ChatGPT host, or Cloudflare's own D1, R2 and Durable Object
+runtime, including hibernation. Report those as unverified.
+
 ## Conventions
 
 Use named module-level object/tuple types and kebab-case source filenames; component

@@ -146,26 +146,18 @@ Retire the dedicated GitHub OAuth apps and remove `GITHUB_CLIENT_ID` and
 
 ```sh
 pnpm install --frozen-lockfile --strict-peer-dependencies
-pnpm ci:check # TypeScript, Oxlint, Oxfmt, Vitest, and the production build
-pnpm format   # Apply Oxfmt
+pnpm exec e2e-web install chromium # once; add --with-deps on Linux
+pnpm ci:check # the four commands below; CI and the pre-push hook run this same command
+pnpm check    # TypeScript, Oxlint, Oxfmt
+pnpm test     # Vitest: real SQL in local SQLite, fake R2, KV and room storage
+pnpm build    # production build, no deployment
+pnpm test:e2e # browser journeys against the last build
+pnpm format   # apply Oxfmt
 ```
 
-The pre-push hook and the `ci` job run `pnpm ci:check`. Each check reports its
-result even if another check fails.
-
-Run the current browser suite against the production build:
-
-```sh
-pnpm exec e2e-web install chromium --with-deps # Linux prerequisites and browser
-pnpm build
-pnpm exec e2e run
-```
-
-On macOS, install Chromium with `pnpm exec e2e-web install chromium`.
-Run the two historical proof steps from [CI](../.github/workflows/ci.yml) in
-separate disposable clones with full Git history. Each proof temporarily replaces
-source files. The browser proof restores the editor and the remaining browser
-steps rebuild and run the full suite. Browser reports are written under `.e2e/`.
+`ci:check` runs the checks, tests and build in parallel and reports each result even if
+another fails. The browser journeys follow only if all of them pass. They need port 4173
+free and write reports under `.e2e/`.
 
 For bundle diagnosis, build the views first, then run `pnpm exec vite build --sourcemap`.
 Run a normal build afterward to remove source maps.
@@ -200,7 +192,7 @@ Test in the intended host with sample data:
 5. Unsubscribe and verify delivery stops. Revoke the connector and verify subscriptions
    stop after revocation becomes visible.
 
-Repository transport tests use fake infrastructure and receiver APIs. They do not
+Repository transport tests use local SQLite, fake KV and receiver APIs. They do not
 establish that a deployed host can complete OAuth or accept callbacks.
 
 ## OpenAI domain verification

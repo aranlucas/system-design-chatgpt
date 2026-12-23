@@ -1,6 +1,6 @@
 # System Design for ChatGPT feature roadmap
 
-Updated 2026-10-26. Proposed release order, not delivery dates or evidence of customer demand. Targets below are pilot decision gates, not measured results.
+Updated 2026-12-23. Proposed release order, not delivery dates or evidence of customer demand. Targets below are pilot decision gates, not measured results.
 
 ## User and outcome
 
@@ -20,6 +20,11 @@ A ChatGPT user who wants the diagram and conversation to remain in sync through 
 Measure time from opening the extension to a useful board edit, wrong-board/confusion incidents, reconnect recovery and brief export use. Proposed first gate: five observed start/resume journeys finish without manual URL repair or an unintended edit.
 
 Collect the baseline before building the first slice. Use voluntary pilot feedback and minimal aggregate events; do not log private content or credentials to measure adoption. If the first workflow is not used again, revisit the problem before adding the later features. Revenue impact is unvalidated.
+
+## Shipped so far
+
+- Edit and version tool results name the board they used. Resuming a board from the sidebar
+  and any behavior in a real ChatGPT host remain to be built and validated.
 
 ## Next shippable slice
 

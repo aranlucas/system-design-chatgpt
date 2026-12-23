@@ -18,7 +18,13 @@ import type {
 } from "@excalidraw/excalidraw/types";
 import useWebSocket from "partysocket/use-ws";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ClientMessage, El, ServerMessage } from "../shared/protocol.ts";
+import {
+  FINAL_CLOSE,
+  ROOM_CLOSE,
+  type ClientMessage,
+  type El,
+  type ServerMessage,
+} from "../shared/protocol.ts";
 import { displayName, remember } from "./local.ts";
 import { useCanvasFiles } from "./use-canvas-files.ts";
 import { useCanvasAgent } from "./use-canvas-agent.ts";
@@ -192,7 +198,7 @@ export function useCanvasRoom(id: string) {
   const socket = useWebSocket(wsUrl, undefined, {
     enabled: !!api && !closedReason,
     maxEnqueuedMessages: 0,
-    shouldReconnectOnClose: (event) => event.code !== 1008, // Policy closures require explicit recovery.
+    shouldReconnectOnClose: (event) => event.code !== FINAL_CLOSE,
     onError: checkAccess,
     onOpen: () => {
       cancelProbe();
@@ -211,7 +217,7 @@ export function useCanvasRoom(id: string) {
       collaborators.current.clear();
       api?.updateScene({ collaborators: new Map() });
 
-      if (event.code === 1008) {
+      if (event.code === FINAL_CLOSE) {
         recover(event.reason);
 
         return;
@@ -226,7 +232,13 @@ export function useCanvasRoom(id: string) {
       }
 
       offline.current = true;
-      api?.setToast({ message: "Offline, reconnecting…", duration: Infinity });
+      api?.setToast({
+        message:
+          event.code === ROOM_CLOSE.elementLimit.code
+            ? "Diagram is full. Your latest changes are not saved. Reconnecting…"
+            : "Offline, reconnecting…",
+        duration: Infinity,
+      });
     },
     onMessage: (ev) => {
       if (!api) {

@@ -611,14 +611,20 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
       }),
     },
     async ({ diagram, ops, summary }: PatchArgs) => {
-      const data = await room(env, (await pick(diagram)).id).applyPatch(ops, "agent", summary);
+      const board = await pick(diagram);
+
+      const data = {
+        diagram: board.name,
+        ...(await room(env, board.id).applyPatch(ops, "agent", summary)),
+      };
+
       const failed = data.results.filter((result) => !result.ok).length;
 
       return {
         content: [
           {
             type: "text" as const,
-            text: `Processed ${ops.length} operations: ${failed} failed, ${data.changed} elements changed.`,
+            text: `Processed ${ops.length} operations on "${board.name}": ${failed} failed, ${data.changed} elements changed.`,
           },
           { type: "text" as const, text: JSON.stringify(data) },
         ],
@@ -639,11 +645,15 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
       }),
     },
     async ({ diagram, frame }: FrameArgs) => {
-      const data = await room(env, (await pick(diagram)).id).tidy(frame);
+      const board = await pick(diagram);
+      const data = { diagram: board.name, ...(await room(env, board.id).tidy(frame)) };
 
       return {
         content: [
-          { type: "text" as const, text: `Tidied the diagram: ${data.changed} elements changed.` },
+          {
+            type: "text" as const,
+            text: `Tidied "${board.name}": ${data.changed} elements changed.`,
+          },
           { type: "text" as const, text: JSON.stringify(data) },
         ],
         structuredContent: data,
@@ -667,11 +677,16 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
       }),
     },
     async ({ diagram, direction, frame }: LayoutArgs) => {
-      const data = await room(env, (await pick(diagram)).id).layout(direction ?? "LR", frame);
+      const board = await pick(diagram);
+
+      const data = {
+        diagram: board.name,
+        ...(await room(env, board.id).layout(direction ?? "LR", frame)),
+      };
 
       return {
         content: [
-          { type: "text" as const, text: `Laid out the diagram: ${data.moved} nodes moved.` },
+          { type: "text" as const, text: `Laid out "${board.name}": ${data.moved} nodes moved.` },
           { type: "text" as const, text: JSON.stringify(data) },
         ],
         structuredContent: data,
@@ -688,11 +703,15 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
       inputSchema: z.object({ diagram: diagramArg, source: z.string().min(1).max(100_000) }),
     },
     async ({ diagram, source }: MermaidArgs) => {
-      const data = await room(env, (await pick(diagram)).id).importMermaid(source);
+      const board = await pick(diagram);
+      const data = { diagram: board.name, ...(await room(env, board.id).importMermaid(source)) };
 
       return {
         content: [
-          { type: "text" as const, text: `Imported Mermaid: ${data.added} elements added.` },
+          {
+            type: "text" as const,
+            text: `Imported Mermaid into "${board.name}": ${data.added} elements added.`,
+          },
           { type: "text" as const, text: JSON.stringify(data) },
         ],
         structuredContent: data,
@@ -709,13 +728,14 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
       inputSchema: z.object({ diagram: diagramArg, name: z.string() }),
     },
     async ({ diagram, name }: NameArgs) => {
-      const data = await room(env, (await pick(diagram)).id).snapshot(name, "named");
+      const board = await pick(diagram);
+      const data = { diagram: board.name, ...(await room(env, board.id).snapshot(name, "named")) };
 
       return {
         content: [
           {
             type: "text" as const,
-            text: `Saved snapshot ${data.name} with ${data.elements} elements.`,
+            text: `Saved snapshot ${data.name} of "${board.name}" with ${data.elements} elements.`,
           },
           { type: "text" as const, text: JSON.stringify(data) },
         ],
@@ -726,18 +746,20 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
   server.registerTool(
     "list_snapshots",
     {
-      description: "Versions, newest first (auto = taken before each agent edit).",
+      description:
+        "Versions, newest first: up to 50 named checkpoints and the 30 latest automatic ones (auto = taken before each agent edit).",
       inputSchema: z.object({ diagram: diagramArg }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     async ({ diagram }: DiagramArgs) => {
-      const data = { snapshots: await room(env, (await pick(diagram)).id).listSnapshots() };
+      const board = await pick(diagram);
+      const data = { diagram: board.name, snapshots: await room(env, board.id).listSnapshots() };
 
       return {
         content: [
           {
             type: "text" as const,
-            text: `Found ${data.snapshots.length} snapshots, newest first.`,
+            text: `Found ${data.snapshots.length} snapshots of "${board.name}", newest first.`,
           },
           { type: "text" as const, text: JSON.stringify(data) },
         ],
@@ -755,13 +777,14 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
       inputSchema: z.object({ diagram: diagramArg, snapshot_id: z.string() }),
     },
     async ({ diagram, snapshot_id }: RestoreArgs) => {
-      const data = await room(env, (await pick(diagram)).id).restore(snapshot_id);
+      const board = await pick(diagram);
+      const data = { diagram: board.name, ...(await room(env, board.id).restore(snapshot_id)) };
 
       return {
         content: [
           {
             type: "text" as const,
-            text: `Restored snapshot ${data.restored}. Undo with snapshot ${data.undoSnapshotId}.`,
+            text: `Restored "${board.name}" to snapshot ${data.restored}. Undo with snapshot ${data.undoSnapshotId}.`,
           },
           { type: "text" as const, text: JSON.stringify(data) },
         ],

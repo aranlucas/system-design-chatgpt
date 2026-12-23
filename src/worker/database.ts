@@ -43,6 +43,9 @@ export function ensureSchema(env: Env) {
       "CREATE INDEX IF NOT EXISTS snapshots_by_diagram ON snapshots (diagram_id, created_at)",
     ),
     env.DB.prepare(
+      "CREATE INDEX IF NOT EXISTS snapshots_by_diagram_kind ON snapshots (diagram_id, kind, created_at)",
+    ),
+    env.DB.prepare(
       `CREATE TABLE IF NOT EXISTS mcp_event_subscriptions (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, event_name TEXT NOT NULL,
         diagram_id TEXT NOT NULL, callback_url TEXT NOT NULL, secret TEXT NOT NULL,

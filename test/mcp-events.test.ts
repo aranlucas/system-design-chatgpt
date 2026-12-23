@@ -31,7 +31,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { El } from "@/shared/protocol.ts";
 import { deliverDiagramEvent, resetVerificationCache } from "@/worker/events.ts";
 import { handleMcp } from "@/worker/mcp.ts";
-import { DiagramRoom } from "@/worker/room.ts";
+import type { DiagramRoom } from "@/worker/room.ts";
 import { createDiagram, listDiagrams, diagramUrl } from "@/worker/store.ts";
 import { VIEW_URI, WORKSPACE_URI } from "@/worker/view.ts";
 
@@ -298,6 +298,71 @@ async function newDiagram(name = "Board") {
   return { ...d, link: diagramUrl("https://design.example", d.id) };
 }
 
+const boardResultSchema = z.object({
+  isError: z.boolean().optional(),
+  content: z.tuple([z.object({ text: z.string() }), z.object({ text: z.string() })]),
+  structuredContent: z.looseObject({ diagram: z.string() }),
+});
+
+/** A successful tool result, in each of the channels a client may read. */
+async function boardResult(name: string, args: Record<string, JsonInput>) {
+  const { result, error } = await rpc("tools/call", { name, arguments: args });
+  expect(error).toBeUndefined();
+  const { isError, content, structuredContent } = boardResultSchema.parse(result);
+  expect(isError).not.toBe(true);
+  expect(JSON.parse(content[1].text)).toEqual(structuredContent);
+
+  return { summary: content[0].text, data: structuredContent };
+}
+
+describe("board identity in edit results", () => {
+  it.each([
+    ["apply_patch", { ops: [{ op: "add_node", label: "API" }] }],
+    ["tidy", {}],
+    ["layout", {}],
+    ["list_snapshots", {}],
+  ])("%s names the board it used", async (tool, args) => {
+    const board = await newDiagram("Payments");
+    await newDiagram("Another board");
+    await requiredTestValue(env.rooms.get(board.id)).applyPatch([{ op: "add_node", label: "Web" }]);
+    const { summary, data } = await boardResult(tool, { diagram: board.link, ...args });
+    expect(summary).toContain('"Payments"');
+    expect(data.diagram).toBe("Payments");
+  });
+
+  it("import_mermaid names the board it drew on", async () => {
+    const board = await newDiagram("Payments");
+    // Only an open canvas tab can convert Mermaid, so stand in for the room's reply.
+    vi.spyOn(requiredTestValue(env.rooms.get(board.id)), "importMermaid").mockResolvedValue({
+      snapshotId: "before",
+      added: 2,
+    });
+
+    const { summary, data } = await boardResult("import_mermaid", {
+      diagram: board.link,
+      source: "graph TD; A-->B",
+    });
+
+    expect(summary).toContain('"Payments"');
+    expect(data).toEqual({ diagram: "Payments", snapshotId: "before", added: 2 });
+  });
+
+  it("snapshot and restore name the board without losing the version's own name", async () => {
+    const board = await newDiagram("Payments");
+    const saved = await boardResult("snapshot", { diagram: board.link, name: "Before cache" });
+    expect(saved.summary).toContain('"Payments"');
+    expect(saved.data).toMatchObject({ diagram: "Payments", name: "Before cache" });
+
+    const restored = await boardResult("restore", {
+      diagram: board.link,
+      snapshot_id: z.string().parse(saved.data.id),
+    });
+
+    expect(restored.summary).toContain('"Payments"');
+    expect(restored.data).toMatchObject({ diagram: "Payments", restored: saved.data.id });
+  });
+});
+
 describe("public MCP tool metadata", () => {
   it("registers sidebar and conversation entrypoints in the Extensions wire metadata", async () => {
     expect(WORKSPACE_URI).toBe("ui://system-design-canvas/workspace-v2.html");
@@ -349,7 +414,7 @@ describe("public MCP tool metadata", () => {
     });
 
     expect(invalid.result?.isError).toBe(true);
-    env.db.diagrams.delete(board.id);
+    env.db.write("DELETE FROM diagrams WHERE id = ?", board.id);
 
     const revoked = await rpcParsed(workspaceResultSchema, "tools/call", {
       name: "open_canvas",
@@ -383,7 +448,11 @@ describe("public MCP tool metadata", () => {
   });
   it("denies another subject the scene even with an existing library key", async () => {
     const board = await newDiagram();
-    env.db.library.set(board.id, "old-key");
+    env.db.write(
+      "INSERT INTO diagram_library (diagram_id, access_key) VALUES (?, ?)",
+      board.id,
+      "old-key",
+    );
 
     const reply = await rpcParsed(
       renderSceneResultSchema,
@@ -410,7 +479,7 @@ describe("public MCP tool metadata", () => {
     expect(error).toBeUndefined();
     expect(result?.isError).not.toBe(true);
     expect(result?.structuredContent).toEqual({ name: "Board", url: diagram.link, elements: [] });
-    env.db.diagrams.delete(diagram.id);
+    env.db.write("DELETE FROM diagrams WHERE id = ?", diagram.id);
 
     const failed = await rpcParsed(renderSceneResultSchema, "tools/call", {
       name: "render_scene",
@@ -539,7 +608,11 @@ describe("events/subscribe", () => {
     expect(Date.parse(requiredTestValue(result).refreshBefore)).toBeGreaterThan(Date.now());
     // The endpoint was challenged before any event could be sent to it.
     expect(receiver.deliveries[0].body).toMatchObject({ type: "verification" });
-    const row = env.db.event_subscriptions.get(requiredTestValue(result).id);
+
+    const row = env.db.sql
+      .prepare("SELECT * FROM mcp_event_subscriptions WHERE id = ?")
+      .get(requiredTestValue(result).id);
+
     expect(row).toMatchObject({ user_id: "subject1", event_name: "diagram.changed" });
     expect(row?.key_hash).toBe("");
   });
@@ -557,7 +630,7 @@ describe("events/subscribe", () => {
     receiver.echoChallenge = false;
     const { error } = await rpc("events/subscribe", subscribeParams(d.link));
     expect(requiredTestValue(error).code).toBe(-32015);
-    expect(env.db.event_subscriptions.size).toBe(0);
+    expect(env.db.count("mcp_event_subscriptions")).toBe(0);
   });
   it("challenges a given principal and endpoint only once", async () => {
     const d = await newDiagram();
@@ -577,7 +650,7 @@ describe("events/subscribe", () => {
     );
 
     expect(requiredTestValue(second.result).id).toBe(requiredTestValue(first.result).id);
-    expect(env.db.event_subscriptions.size).toBe(1);
+    expect(env.db.count("mcp_event_subscriptions")).toBe(1);
   });
   it("rejects a secret that is not a Standard Webhooks key", async () => {
     const d = await newDiagram();
@@ -641,11 +714,11 @@ describe("events/unsubscribe", () => {
     };
 
     expect((await rpc("events/unsubscribe", params)).result).toBeDefined();
-    expect(env.db.event_subscriptions.size).toBe(0);
+    expect(env.db.count("mcp_event_subscriptions")).toBe(0);
     // Unsubscribing again changes nothing.
     expect((await rpc("events/unsubscribe", params)).result).toBeDefined();
     await changing;
-    expect(env.db.event_subscriptions.size).toBe(0);
+    expect(env.db.count("mcp_event_subscriptions")).toBe(0);
   });
 });
 
@@ -664,8 +737,7 @@ async function watched(name = "diagram.changed", args: Record<string, JsonInput>
     arguments: { diagram: d.link, ...args },
   });
   const ctx = makeRoomCtx();
-  const room = new DiagramRoom(ctx.ctx, env.env);
-  await room.init(d.id, d.name);
+  const room = await makeRoom(env.env, d.id, d.name, ctx.ctx);
 
   return { d, room, ctx } satisfies Watched;
 }
@@ -909,15 +981,23 @@ describe("subscription validation and isolation", () => {
     };
 
     await rpc("events/unsubscribe", params, testPrincipal({ userId: "someone-else" }));
-    expect(env.db.event_subscriptions.size).toBe(2);
+    expect(env.db.count("mcp_event_subscriptions")).toBe(2);
     await rpc("events/unsubscribe", params);
-    expect(env.db.event_subscriptions.has(requiredTestValue(own.result).id)).toBe(false);
-    expect(env.db.event_subscriptions.has(requiredTestValue(other.result).id)).toBe(true);
+    expect(
+      env.db.count("mcp_event_subscriptions", "id = ?", requiredTestValue(own.result).id),
+    ).toBe(0);
+    expect(
+      env.db.count("mcp_event_subscriptions", "id = ?", requiredTestValue(other.result).id),
+    ).toBe(1);
   });
   it("allows unsubscribe after the diagram is deleted", async () => {
     const d = await newDiagram();
     await rpc("events/subscribe", subscribeParams(d.link));
-    env.db.deleted.add(d.id);
+    env.db.write(
+      "INSERT INTO deleted_diagrams (diagram_id, deleted_at) VALUES (?, ?)",
+      d.id,
+      Date.now(),
+    );
 
     const reply = await rpc("events/unsubscribe", {
       name: "diagram.changed",
@@ -926,13 +1006,13 @@ describe("subscription validation and isolation", () => {
     });
 
     expect(reply.result).toBeDefined();
-    expect(env.db.event_subscriptions.size).toBe(0);
+    expect(env.db.count("mcp_event_subscriptions")).toBe(0);
   });
   it("rejects an oversized verification response", async () => {
     const d = await newDiagram();
     receiver.fetch.mockResolvedValue(new Response("x".repeat(4097)));
     expect((await rpc("events/subscribe", subscribeParams(d.link))).error?.code).toBe(-32015);
-    expect(env.db.event_subscriptions.size).toBe(0);
+    expect(env.db.count("mcp_event_subscriptions")).toBe(0);
   });
 });
 
@@ -958,13 +1038,13 @@ describe("webhook delivery lifecycle", () => {
     });
     expect(receiver.events()).toHaveLength(1);
     expect(receiver.events()[0].body.data).toMatchObject({ diagram_id: d.id, name: "Renamed" });
-    env.db.owners.set(d.id, "subject2");
+    env.db.write("UPDATE diagram_owners SET user_id = ? WHERE diagram_id = ?", "subject2", d.id);
     await deliverDiagramEvent(env.env, d.id, "diagram.renamed", {
       diagram_id: d.id,
       name: "Revoked",
     });
     expect(receiver.events()).toHaveLength(1);
-    expect(env.db.event_subscriptions.size).toBe(0);
+    expect(env.db.count("mcp_event_subscriptions")).toBe(0);
   });
 
   it("generates verifiable signatures covering the exact payload", async () => {
@@ -978,7 +1058,7 @@ describe("webhook delivery lifecycle", () => {
   it("rotates secrets with five minutes of dual signatures", async () => {
     const { d, room, ctx } = await watched("diagram.renamed");
     const replacement = `whsec_${btoa("abcdefghijklmnopqrstuvwx")}`;
-    const originalId = [...env.db.event_subscriptions.keys()][0];
+    const originalId = env.db.sql.prepare("SELECT id FROM mcp_event_subscriptions").get()?.id;
 
     const refreshed = await rpcGrant(
       "events/subscribe",
@@ -993,8 +1073,7 @@ describe("webhook delivery lifecycle", () => {
     await ctx.drain();
     expect(await validSignature(receiver.events()[0], SECRET)).toBe(true);
     expect(await validSignature(receiver.events()[0], replacement)).toBe(true);
-    requiredTestValue(env.db.event_subscriptions.get(originalId)).previous_secret_until =
-      Date.now() - 1;
+    env.db.write("UPDATE mcp_event_subscriptions SET previous_secret_until = ?", Date.now() - 1);
     await room.rename("Window closed");
     await ctx.drain();
     expect(receiver.events()[1].headers["webhook-signature"].split(" ")).toHaveLength(1);
@@ -1002,7 +1081,7 @@ describe("webhook delivery lifecycle", () => {
   });
   it("stops delivery after subscription expiry", async () => {
     const { room, ctx } = await watched("diagram.renamed");
-    [...env.db.event_subscriptions.values()][0].expires_at = Date.now() - 1;
+    env.db.write("UPDATE mcp_event_subscriptions SET expires_at = ?", Date.now() - 1);
     await room.rename("Expired");
     await ctx.drain();
     expect(receiver.events()).toHaveLength(0);
@@ -1013,17 +1092,21 @@ describe("webhook delivery lifecycle", () => {
     await room.rename("Disconnected");
     await ctx.drain();
     expect(receiver.events()).toHaveLength(0);
-    expect(env.db.event_subscriptions.size).toBe(0);
+    expect(env.db.count("mcp_event_subscriptions")).toBe(0);
   });
   it("stops delivery after ownership is removed or the diagram is deleted", async () => {
     const { d, room, ctx } = await watched("diagram.renamed");
-    env.db.owners.delete(d.id);
+    env.db.write("DELETE FROM diagram_owners WHERE diagram_id = ?", d.id);
     await room.rename("Revoked");
     await ctx.drain();
     expect(receiver.events()).toHaveLength(0);
-    expect(env.db.event_subscriptions.size).toBe(0);
+    expect(env.db.count("mcp_event_subscriptions")).toBe(0);
     const second = await watched("diagram.renamed");
-    env.db.deleted.add(second.d.id);
+    env.db.write(
+      "INSERT INTO deleted_diagrams (diagram_id, deleted_at) VALUES (?, ?)",
+      second.d.id,
+      Date.now(),
+    );
     await second.room.rename("Deleted");
     await second.ctx.drain();
     expect(receiver.events()).toHaveLength(0);
