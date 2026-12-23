@@ -46,7 +46,7 @@ type HandleMcp = (request: Request, env: Env, principal: McpPrincipal) => Promis
 /**
  * One provider per origin. The canonical resource is baked in at construction, so
  * the instance is memoized rather than rebuilt per request. A deployment serves
- * one origin in production and one in `wrangler dev`, so this map stays tiny.
+ * one origin in production and one in `cf dev`, so this map stays tiny.
  */
 const providers = new Map<string, OAuthProvider<Env>>();
 

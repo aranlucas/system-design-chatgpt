@@ -1,5 +1,6 @@
 import { bindings, defineConfig, exports } from "cf/config";
 
+import * as entrypoint from "./src/worker/index.ts" with { type: "cf-worker" };
 import { RUN_WORKER_FIRST } from "./src/worker/oauth-paths.ts";
 
 const COMPATIBILITY_FLAGS = ["nodejs_compat", "global_fetch_strictly_public"];
@@ -14,7 +15,7 @@ export default defineConfig((ctx) => {
         name: "system-design-chatgpt",
         compatibilityDate: "2026-09-01",
         compatibilityFlags: COMPATIBILITY_FLAGS,
-        entrypoint: "src/worker/index.ts",
+        entrypoint,
         observability: {
           enabled: true,
         },
@@ -30,7 +31,7 @@ export default defineConfig((ctx) => {
           BUCKET: bindings.r2({
             name: "system-design-chatgpt-preview",
           }),
-          // bindings.kv takes only the id; wrangler.jsonc is where the name lives.
+          // bindings.kv takes only the id.
           OAUTH_KV: bindings.kv({ id: "0826131f4f664cc4a793411a263ef106" }),
           ROOM: bindings.durableObject({
             worker: "system-design-chatgpt",
@@ -50,7 +51,7 @@ export default defineConfig((ctx) => {
       name: "system-design-chatgpt",
       compatibilityDate: "2026-09-01",
       compatibilityFlags: COMPATIBILITY_FLAGS,
-      entrypoint: "src/worker/index.ts",
+      entrypoint,
       observability: {
         enabled: true,
       },
@@ -66,7 +67,7 @@ export default defineConfig((ctx) => {
         BUCKET: bindings.r2({
           name: "system-design-chatgpt",
         }),
-        // bindings.kv takes only the id; wrangler.jsonc is where the name lives.
+        // bindings.kv takes only the id.
         OAUTH_KV: bindings.kv({ id: "ef2283e33e7d45398b5dc7db2a212e6e" }),
         ROOM: bindings.durableObject({
           worker: "system-design-chatgpt",

@@ -18,8 +18,8 @@
     "check": "pnpm typecheck && pnpm lint && pnpm format:check",
     "ci:check": "pnpm run --no-bail \"/^(build|format:check|lint|test|typecheck)$/\"",
     "typecheck": "tsc -b",
-    "cf-typegen": "cf workers types",
-    "build:preview": "pnpm build:view && CLOUDFLARE_VITE_PREVIEW_BUILD=true vite build",
+    "cf-typegen": "cf workers types -o worker-configuration.d.ts",
+    "build:preview": "pnpm build:view && CLOUDFLARE_PREVIEW_BUILD=true vite build",
     "deploy:preview": "pnpm build:preview && cf previews deploy --prebuilt",
     "lint:fix": "oxlint --fix"
   },
