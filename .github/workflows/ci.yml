@@ -19,6 +19,11 @@ jobs:
     if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    container:
+      # Match the playwright-core version in pnpm-lock.yaml. The image supplies
+      # its browser and Linux libraries without contacting Ubuntu mirrors per run.
+      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
+      options: --ipc=host
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,28 +40,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --strict-peer-dependencies
 
-      - name: Typecheck, lint, format, test, and build
+      - name: Trust the mounted checkout for the build and browser test server
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Run the full local check
         run: pnpm ci:check
 
-  e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    container:
-      # Match the playwright-core version in pnpm-lock.yaml. The image supplies
-      # its browser and Linux libraries without contacting Ubuntu mirrors per run.
-      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
-      options: --ipc=host
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
-        with:
-          runtime: node@26
-          install: false
-      - run: pnpm install --frozen-lockfile --strict-peer-dependencies
-      - name: Trust the mounted checkout for the browser test server
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - run: pnpm build
-      - run: pnpm exec e2e run
       - name: Upload browser reports and failure evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
