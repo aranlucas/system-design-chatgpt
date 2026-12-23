@@ -316,3 +316,178 @@ test("a full board offers a local copy until the unsaved edit is stored", async 
   await expect(download).toHaveCount(0);
   await expect(status).toHaveCount(0);
 });
+
+const sceneElement = (id: string, x: number) => ({
+  id,
+  type: "rectangle",
+  x,
+  y: 200,
+  width: 120,
+  height: 70,
+  version: 1,
+  versionNonce: 1,
+  isDeleted: false,
+  index: `a${x / 200}`,
+  seed: 1,
+  angle: 0,
+  strokeColor: "#000000",
+  backgroundColor: "transparent",
+  fillStyle: "solid",
+  strokeWidth: 1,
+  strokeStyle: "solid",
+  roughness: 0,
+  opacity: 100,
+  groupIds: [],
+  frameId: null,
+  boundElements: null,
+  link: null,
+  locked: false,
+  updated: 1,
+  roundness: null,
+});
+
+// A room that remembers what it stored across reconnects and, like the real one, refuses a
+// whole update that would exceed its limit. `__drop` loses the next update with the connection.
+const roomFixture = (limit: number, stored: string[]) => `
+  history.replaceState(null, "", "/d/reconnect123");
+  ${socketFixture}
+  window.__room = new Map(
+    ${JSON.stringify(stored.map((id, i) => sceneElement(id, (i + 1) * 200)))}.map(e => [e.id, e])
+  );
+  window.WebSocket = class extends window.WebSocket {
+    constructor(url) {
+      super(url);
+      setTimeout(() => { if (window.__updates.length) this.init(); }, 5);
+    }
+    init() { super.init([...window.__room.values()]); }
+    end(code) {
+      setTimeout(() => {
+        this.close();
+        this.dispatchEvent(new CloseEvent('close', { code }));
+      }, 0);
+    }
+    send(data) {
+      super.send(data);
+      const message = JSON.parse(data);
+      if (message.type !== 'update') return;
+      if (window.__drop) { window.__drop = false; this.end(1006); return; }
+      const added = message.elements.filter(e => !window.__room.has(e.id));
+      if (window.__room.size + added.length > ${limit}) { this.end(4413); return; }
+      for (const e of message.elements) window.__room.set(e.id, e);
+      if (message.confirm) setTimeout(() => this.dispatchEvent(
+        new MessageEvent('message', { data: JSON.stringify({ type: 'saved' }) })
+      ), 0);
+    }
+  };
+`;
+
+const addElement = (id: string) => `window.excalidrawAPI.updateScene({ elements: [
+  ...window.excalidrawAPI.getSceneElementsIncludingDeleted(),
+  ${JSON.stringify(sceneElement(id, 800))}
+] })`;
+
+const deleteElements = (ids: string[]) => `window.excalidrawAPI.updateScene({
+  elements: window.excalidrawAPI.getSceneElementsIncludingDeleted().map(e =>
+    ${JSON.stringify(ids)}.includes(e.id)
+      ? { ...e, isDeleted: true, version: e.version + 1, versionNonce: 2 }
+      : e)
+})`;
+
+const roomContents = "[...window.__room.values()].map(e => [e.id, e.isDeleted])";
+
+for (const { title, deleted, contents } of [
+  {
+    title: "deleting the elements that did not fit",
+    deleted: ["extra"],
+    contents: [
+      ["first", false],
+      ["second", false],
+    ],
+  },
+  {
+    title: "deleting them together with a stored element",
+    deleted: ["extra", "first"],
+    contents: [
+      ["first", true],
+      ["second", false],
+    ],
+  },
+]) {
+  test(`a full board recovers after ${title}`, async ({ app, browser, screen }) => {
+    const download = screen.getByRole("button", { name: "Download local copy" });
+    await browser.addInitScript(roomFixture(2, ["first", "second"]));
+    await app.open("/");
+    await expect
+      .poll(() => browser.evaluate("window.excalidrawAPI?.getSceneElements().length"))
+      .toBe(2);
+    await browser.evaluate(addElement("extra"));
+    await expect(download).toBeVisible();
+    await browser.evaluate(deleteElements(deleted));
+    await expect(download).toHaveCount(0, { timeout: 15_000 });
+    expect(await browser.evaluate(roomContents)).toEqual(contents);
+  });
+}
+
+// The room may have stored the edit just before the connection dropped, so an init without it
+// is no proof. Dropping the deletion could bring the element back.
+test("an unconfirmed element deleted while offline still sends its deletion", async ({
+  app,
+  browser,
+}) => {
+  // A dropped connection makes the tab check its access; only a 401 or 403 is final.
+  await browser.route("**/api/d/reconnect123", (route) => route.fulfill({ status: 503 }));
+  await browser.addInitScript(roomFixture(5, ["first"]));
+  await app.open("/");
+  await expect
+    .poll(() => browser.evaluate("window.excalidrawAPI?.getSceneElements().length"))
+    .toBe(1);
+  await browser.evaluate("window.__drop = true");
+  await browser.evaluate(addElement("in-flight"));
+  await expect.poll(() => browser.evaluate("window.__drop")).toBe(false);
+  await browser.evaluate(deleteElements(["in-flight"]));
+  await expect
+    .poll(() => browser.evaluate(roomContents), { timeout: 15_000 })
+    .toEqual([
+      ["first", false],
+      ["in-flight", true],
+    ]);
+});
+
+test("leaving warns only while a full board holds unsaved edits", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const download = screen.getByRole("button", { name: "Download local copy" });
+  const dialogs: string[] = [];
+  await browser.onDialog(async (dialog) => {
+    dialogs.push(dialog.type);
+    await dialog.accept();
+  });
+
+  const refuseThenReload = async (recover: boolean) => {
+    await app.open("/");
+    await expect
+      .poll(() => browser.evaluate("window.excalidrawAPI?.getSceneElements().length"))
+      .toBe(2);
+    await browser.evaluate(addElement("extra"));
+    await expect(download).toBeVisible();
+
+    if (recover) {
+      await browser.evaluate(deleteElements(["extra"]));
+      await expect(download).toHaveCount(0, { timeout: 15_000 });
+    }
+
+    // Browsers skip the warning on a page the user never touched.
+    await browser.mouse.move(640, 400);
+    await browser.mouse.down();
+    await browser.mouse.up();
+    await browser.reload();
+  };
+
+  await browser.addInitScript(roomFixture(2, ["first", "second"]));
+  await refuseThenReload(true);
+  expect(dialogs).toEqual([]);
+  await refuseThenReload(false);
+  expect(dialogs).toEqual(["beforeunload"]);
+});
