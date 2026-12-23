@@ -22,9 +22,15 @@ concurrency:
   group: preview-cleanup
   cancel-in-progress: false
 
+# `shell: bash` adds pipefail, so a failed API call is not read as an empty list.
+defaults:
+  run:
+    shell: bash
+
 env:
   WORKER_NAME: system-design-chatgpt
-  CF_VERSION: 1.0.0-beta.27
+  # Keep in step with the cf devDependency in package.json (test/preview-cleanup.test.ts).
+  CF_VERSION: 1.3.0
   npm_config_update_notifier: "false"
   CLOUDFLARE_ACCOUNT_ID: d93c650f72e597f96785abba389b0ce4
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -43,8 +49,16 @@ jobs:
             echo "::warning::CLOUDFLARE_API_TOKEN is not set; skipping Preview cleanup."
             exit 0
           fi
-          npx --yes "cf@$CF_VERSION" previews delete "$BRANCH" --worker "$WORKER_NAME" --force \
-            || echo "::notice::No Preview named '$BRANCH' to delete."
+          # Only a missing Preview is a no-op; any other failure fails the run. cf
+          # URL-encodes the name itself, so pass the raw branch (e.g. feat/x).
+          names=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/workers/$WORKER_NAME/previews?per_page=100" \
+            | jq -r '.result[].name')
+          if ! grep -Fxq -- "$BRANCH" <<<"$names"; then
+            echo "::notice::No Preview named '$BRANCH' to delete."
+            exit 0
+          fi
+          npx --yes "cf@$CF_VERSION" previews delete "$BRANCH" --worker "$WORKER_NAME" --force
 
   prune-orphaned-previews:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -72,6 +86,7 @@ jobs:
           previews=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/workers/$WORKER_NAME/previews?per_page=100" \
             | jq -r '.result[] | [.name, (.deployed_on // .updated_on)] | @tsv')
+          failed=0
           while IFS=$'\t' read -r name deployed; do
             [ -z "$name" ] && continue
             if ! grep -Fxq -- "$name" <<<"$branches"; then
@@ -87,13 +102,18 @@ jobs:
               continue
             fi
             echo "Deleting '$name' ($reason)"
-            npx --yes "cf@$CF_VERSION" previews delete "$name" --worker "$WORKER_NAME" --force \
-              || echo "::warning::Could not delete Preview '$name'."
+            if ! npx --yes "cf@$CF_VERSION" previews delete "$name" --worker "$WORKER_NAME" --force; then
+              echo "::error::Could not delete Preview '$name'."
+              failed=1
+            fi
           done <<<"$previews"
+          exit "$failed"
 
       # Deploys fail outright at the cap, so fail this scheduled run first: GitHub emails
       # on scheduled-workflow failures. The count is account-wide, not just this Worker.
       - name: Check Durable Object namespace headroom
+        # Still report headroom when a deletion above failed.
+        if: ${{ !cancelled() }}
         env:
           WARN_AT: 80
           FAIL_AT: 90
