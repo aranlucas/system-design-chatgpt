@@ -43,7 +43,8 @@ export interface FocusViewParams {
 }
 
 export type ClientMessage =
-  | { type: "update"; elements: El[] }
+  /** `confirm` asks the room to answer `saved` once it has stored the elements. */
+  | { type: "update"; elements: El[]; confirm?: boolean }
   | {
       type: "presence";
       selection: string[];
@@ -59,6 +60,8 @@ export type ServerMessage =
   | { type: "init"; elements: El[]; name: string }
   | { type: "rename"; name: string }
   | { type: "update"; elements: El[]; origin: "human" | "agent" | "system" }
+  /** Sent only to a tab whose update asked to `confirm`; older tabs do not know this type. */
+  | { type: "saved" }
   | { type: "rpc"; reqId: string; method: "screenshot"; params: ScreenshotParams }
   | { type: "rpc"; reqId: string; method: "mermaid"; params: MermaidParams }
   | { type: "rpc"; reqId: string; method: "focus_view"; params: FocusViewParams }

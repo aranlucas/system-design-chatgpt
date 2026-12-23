@@ -59,6 +59,7 @@ export function useCanvasRoom(id: string) {
   const [peers, setPeers] = useState(1);
   const [closedReason, setClosedReason] = useState<string>();
   const [loaded, setLoaded] = useState(false);
+  const [boardFull, setBoardFull] = useState(false);
   useEffect(() => {
     if (loaded) {
       document.title = `${name} · System Design`;
@@ -70,6 +71,9 @@ export function useCanvasRoom(id: string) {
   const lastPresence = useRef("");
   const lastPointer = useRef(0);
   const offline = useRef(false);
+  // The room refused an edit because the board is full, and has not stored it since.
+  const unsaved = useRef(false);
+  const awaitingSaved = useRef(false);
   const wsUrl = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws/${id}`;
   const collaborators = useRef(new Map<SocketId, Collaborator>());
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
@@ -149,6 +153,11 @@ export function useCanvasRoom(id: string) {
   const { heart, showFocus, handleRpc } = useCanvasAgent(apiRef, send, setAgent);
   const { uploadFiles, fetchFiles } = useCanvasFiles(apiRef, id, flash);
 
+  const markUnsaved = (value: boolean) => {
+    unsaved.current = value;
+    setBoardFull(value);
+  };
+
   // ---------- connection ----------
   const accessProbe = useRef<AbortController | null>(null);
 
@@ -161,6 +170,7 @@ export function useCanvasRoom(id: string) {
     cancelProbe();
     receivedInit.current = false;
     api?.setToast(null);
+    markUnsaved(false); // the closed banner has its own download
     setClosedReason(reason || "Sign in again");
   };
 
@@ -204,6 +214,7 @@ export function useCanvasRoom(id: string) {
       cancelProbe();
       // Sending before init would replay the same edit when init resets synced.
       receivedInit.current = false;
+      awaitingSaved.current = false;
 
       if (offline.current) {
         api?.setToast(null);
@@ -227,18 +238,20 @@ export function useCanvasRoom(id: string) {
         checkAccess();
       }
 
+      // A toast cannot hold a button and is cleared on every reconnect, so the canvas
+      // shows this one as a notice.
+      if (event.code === ROOM_CLOSE.elementLimit.code) {
+        markUnsaved(true);
+
+        return;
+      }
+
       if (offline.current) {
         return;
       }
 
       offline.current = true;
-      api?.setToast({
-        message:
-          event.code === ROOM_CLOSE.elementLimit.code
-            ? "Diagram is full. Your latest changes are not saved. Reconnecting…"
-            : "Offline, reconnecting…",
-        duration: Infinity,
-      });
+      api?.setToast({ message: "Offline, reconnecting…", duration: Infinity });
     },
     onMessage: (ev) => {
       if (!api) {
@@ -334,6 +347,8 @@ export function useCanvasRoom(id: string) {
             "focus",
           ).catch((failure) => flash(errorMessage(failure)));
         }
+      } else if (msg.type === "saved") {
+        markUnsaved(false);
       } else if (msg.type === "rpc") {
         handleRpc(msg).catch((failure) => flash(errorMessage(failure)));
       } else if (msg.type === "peers") {
@@ -393,7 +408,10 @@ export function useCanvasRoom(id: string) {
     }
 
     if (changed.length) {
-      send({ type: "update", elements: changed });
+      send({ type: "update", elements: changed, confirm: unsaved.current || undefined });
+      awaitingSaved.current = unsaved.current;
+    } else if (unsaved.current && !awaitingSaved.current) {
+      markUnsaved(false); // init already held every local change
     }
   };
 
@@ -439,6 +457,7 @@ export function useCanvasRoom(id: string) {
     setName,
     loaded,
     closedReason,
+    boardFull,
     peers,
     heart,
     sendPresence,

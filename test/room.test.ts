@@ -523,6 +523,25 @@ describe("rejected canvas messages", () => {
     expect(close).toHaveBeenCalledExactlyOnceWith(4413, "Diagram element limit reached");
     expect(await room.getRaw()).toHaveLength(MAX_SCENE_ELEMENTS);
   });
+
+  // The tab drops its "not saved" notice on this answer, so a refused edit must never get one.
+  it("answers saved only to an update that asked and was stored", async () => {
+    const { env } = makeEnv();
+    const room = await makeRoom(env);
+    const ws = makeWs();
+    ws.close = vi.fn();
+
+    const send = (elements: El[], confirm?: boolean) =>
+      room.webSocketMessage(ws, JSON.stringify({ type: "update", elements, confirm }));
+
+    await send(Array.from({ length: MAX_SCENE_ELEMENTS - 1 }, (_, i) => rect(`n${i}`, 0, 0)));
+    expect(ws.sent).toEqual([]);
+    await send([rect("too", 0, 0), rect("many", 0, 0)], true);
+    expect(ws.sent).toEqual([]);
+    await send([rect("fits", 0, 0)], true);
+    expect(ws.sent).toEqual([JSON.stringify({ type: "saved" })]);
+    expect(await room.getRaw()).toHaveLength(MAX_SCENE_ELEMENTS);
+  });
 });
 
 /** One canvas flush of an element being dragged: every pointer move bumps its version. */

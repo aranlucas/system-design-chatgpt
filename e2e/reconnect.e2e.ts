@@ -205,41 +205,114 @@ for (const status of [401, 403]) {
   });
 }
 
-const recoverableCloses = [
-  {
-    code: 4413,
-    reason: "Diagram element limit reached",
-    status: "Diagram is full. Your latest changes are not saved. Reconnecting…",
-  },
-  { code: 4400, reason: "Invalid canvas message", status: "Offline, reconnecting…" },
-];
+const closeSocket = (code: number, reason: string) => `() => {
+  window.__closed = window.__socket;
+  window.__closed.close();
+  window.__closed.dispatchEvent(
+    new CloseEvent('close', { code: ${code}, reason: '${reason}' })
+  );
+}`;
 
-for (const { code, reason, status } of recoverableCloses) {
-  test(`a "${reason}" close keeps the canvas editable and reconnects`, async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await browser.addInitScript(`
-      history.replaceState(null, "", "/d/reconnect123");
-      ${socketFixture}
-    `);
-    await app.open("/");
-    await expect
-      .poll(() => browser.evaluate("document.title.includes('Reconnect board')"))
-      .toBe(true);
-    await browser.evaluate(`() => {
-      window.__closed = window.__socket;
-      window.__closed.close();
-      window.__closed.dispatchEvent(
-        new CloseEvent('close', { code: ${code}, reason: '${reason}' })
-      );
-    }`);
-    await expect(screen.getByText(status)).toBeVisible();
-    await app.screenshot(`close-${code}`);
-    await expect(screen.getByRole("alert")).toHaveCount(0);
-    await expect
-      .poll(() => browser.evaluate("window.__socket !== window.__closed"), { timeout: 10_000 })
-      .toBe(true);
+const reconnected = "window.__socket !== window.__closed && window.__socket.readyState === 1";
+
+test("an invalid message close keeps the canvas editable and reconnects", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await browser.addInitScript(`
+    history.replaceState(null, "", "/d/reconnect123");
+    ${socketFixture}
+  `);
+  await app.open("/");
+  await expect
+    .poll(() => browser.evaluate("document.title.includes('Reconnect board')"))
+    .toBe(true);
+  await browser.evaluate(closeSocket(4400, "Invalid canvas message"));
+  await expect(screen.getByText("Offline, reconnecting…")).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Download local copy" })).toHaveCount(0);
+  await expect(screen.getByRole("alert")).toHaveCount(0);
+  await expect.poll(() => browser.evaluate(reconnected), { timeout: 10_000 }).toBe(true);
+});
+
+// The room refuses the edit twice, then accepts it. Reconnecting alone must not clear the
+// notice, because the edit is unsaved until the room says otherwise.
+test("a full board offers a local copy until the unsaved edit is stored", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const status = screen.getByText(
+    "Diagram is full. Your latest changes are not saved. Reconnecting…",
+  );
+
+  const download = screen.getByRole("button", { name: "Download local copy" });
+
+  await browser.addInitScript(`
+    history.replaceState(null, "", "/d/reconnect123");
+    ${socketFixture}
+  `);
+  await app.open("/");
+  await expect
+    .poll(() => browser.evaluate("document.title.includes('Reconnect board')"))
+    .toBe(true);
+  await browser.evaluate(`() => {
+    window.excalidrawAPI.addFiles([{
+      id: 'unsaved-file', mimeType: 'image/gif', created: 1,
+      dataURL: 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA='
+    }]);
+    const base = {
+      x: 300, y: 200, width: 160, height: 70, version: 1, versionNonce: 1,
+      isDeleted: false, seed: 1, angle: 0,
+      strokeColor: '#000000', backgroundColor: 'transparent', fillStyle: 'solid',
+      strokeWidth: 1, strokeStyle: 'solid', roughness: 0, opacity: 100,
+      groupIds: [], frameId: null, boundElements: null, link: null,
+      locked: false, updated: 1, roundness: null
+    };
+    window.excalidrawAPI.updateScene({ elements: [
+      { ...base, id: 'unsaved-element', type: 'rectangle', index: 'a0' },
+      { ...base, id: 'unsaved-image', type: 'image', index: 'a1', x: 500,
+        fileId: 'unsaved-file', status: 'pending', scale: [1, 1], crop: null }
+    ] });
+  }`);
+  await expect.poll(() => browser.evaluate("window.__updates.length > 0")).toBe(true);
+
+  await browser.evaluate(closeSocket(4413, "Diagram element limit reached"));
+  await expect(status).toBeVisible();
+  await expect(download).toBeVisible();
+  await app.screenshot("close-4413");
+  await expect(screen.getByRole("alert")).toHaveCount(0);
+  expect(await browser.evaluate("window.excalidrawAPI.getAppState().viewModeEnabled")).toBe(false);
+
+  const file = await browser.waitForDownload(() => download.click());
+  expect(file.suggestedFilename).toBe("reconnect123.excalidraw");
+  const copy: unknown = JSON.parse(readFileSync(file.absolutePath, "utf8"));
+  expect(copy).toMatchObject({
+    elements: [{ id: "unsaved-element" }, { id: "unsaved-image" }],
+    files: { "unsaved-file": { mimeType: "image/gif" } },
   });
-}
+
+  const resend = async () => {
+    await expect.poll(() => browser.evaluate(reconnected), { timeout: 15_000 }).toBe(true);
+    await browser.evaluate(`() => {
+      window.__beforeInit = window.__updates.length;
+      window.__socket.init();
+    }`);
+    await expect
+      .poll(() => browser.evaluate("window.__updates.length > window.__beforeInit"))
+      .toBe(true);
+  };
+
+  await resend();
+  await expect(download).toBeVisible();
+  await browser.evaluate(closeSocket(4413, "Diagram element limit reached"));
+  await resend();
+  await expect(download).toBeVisible();
+
+  expect(await browser.evaluate("window.__updates.at(-1).confirm")).toBe(true);
+  await browser.evaluate(`window.__socket.dispatchEvent(
+    new MessageEvent('message', { data: JSON.stringify({ type: 'saved' }) })
+  )`);
+  await expect(download).toHaveCount(0);
+  await expect(status).toHaveCount(0);
+});
