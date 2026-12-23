@@ -14,7 +14,7 @@ import {
   templateInfoSchema,
   withIdSchema,
 } from "@test/helpers/response-schemas.ts";
-// Worker HTTP routes with real DiagramRooms on fake D1/R2.
+// Worker HTTP routes with real DiagramRooms and SQL on fake R2.
 import { describe, expect, it, vi } from "vitest";
 import { apiErrorMessage, type ApiFailure } from "@/app/api-error.ts";
 import worker from "@/worker/index.ts";
@@ -115,7 +115,7 @@ describe("diagrams API", () => {
   it("lists existing and agent-created diagrams without browser history, preserving old links", async () => {
     const env = makeEnv();
     const old = await create(env, "Existing board");
-    requiredTestValue(env.db.diagrams.get(old.id)).created_at = 1;
+    env.db.write("UPDATE diagrams SET created_at = ? WHERE id = ?", 1, old.id);
     // MCP uses the same createDiagram function, without any browser registration.
     const agent = await createDiagram(env.env, "Agent board", undefined, "subject1");
     await post(env, `/api/d/${old.id}/template`, { name: "Template" });
@@ -157,7 +157,7 @@ describe("diagrams API", () => {
     );
 
     for (const d of created) {
-      requiredTestValue(env.db.diagrams.get(d.id)).created_at = 100;
+      env.db.write("UPDATE diagrams SET created_at = ? WHERE id = ?", 100, d.id);
     }
 
     const expected = created
@@ -170,7 +170,7 @@ describe("diagrams API", () => {
     ) satisfies DiagramPage;
 
     expect(first.items.map((d) => d.id)).toEqual(expected.slice(0, 2));
-    expect(env.db.library.size).toBe(0); // Listing must never mint new credentials.
+    expect(env.db.count("diagram_library")).toBe(0); // Listing must never mint new credentials.
     await create(env, "Newer during pagination");
     const last = first.items[1];
     const removed = await call(env, req(`/api/d/${last.id}`, { method: "DELETE" }));
@@ -334,7 +334,7 @@ describe("diagrams API", () => {
     expect((errorBodySchema.parse(await body(res)) satisfies ErrorBody).error).toMatch(
       "Template is not available",
     );
-    expect(env.db.diagrams.size).toBe(0);
+    expect(env.db.count("diagrams")).toBe(0);
   });
 
   it("lists builtin and saved templates", async () => {
@@ -467,8 +467,8 @@ describe("request validation", () => {
     expect(failure).toMatchObject({ success: false, error: { name: "ZodError" } });
     expect(z.object({ message: z.string() }).parse(failure.error).message).toBeTypeOf("string");
     expect(apiErrorMessage(failure, "fallback")).not.toBe("fallback");
-    expect(env.db.diagrams.size).toBe(1);
-    expect(env.db.snapshots).toHaveLength(0);
+    expect(env.db.count("diagrams")).toBe(1);
+    expect(env.db.count("snapshots")).toBe(0);
   });
 
   it("rejects malformed JSON instead of treating it as an empty tidy request", async () => {
@@ -486,7 +486,7 @@ describe("request validation", () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: "Malformed JSON in request body" });
-    expect(env.db.snapshots).toHaveLength(0);
+    expect(env.db.count("snapshots")).toBe(0);
   });
 
   it("keeps name defaults, trims names, and accepts JSON media types", async () => {

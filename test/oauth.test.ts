@@ -326,7 +326,7 @@ describe("OAuth authorization", () => {
     });
 
     expect((await rpcBody(subscription)).error).toBeUndefined();
-    expect(env.db.event_subscriptions.size).toBe(1);
+    expect(env.db.count("mcp_event_subscriptions")).toBe(1);
     await deliverDiagramEvent(env.env, diagram.id, "diagram.renamed", {
       diagram_id: diagram.id,
       name: "Before",
@@ -348,7 +348,7 @@ describe("OAuth authorization", () => {
       name: "After",
     });
     expect(deliveries).toHaveLength(1);
-    expect(env.db.event_subscriptions.size).toBe(0);
+    expect(env.db.count("mcp_event_subscriptions")).toBe(0);
   });
   it("requires read access even if a token has write access", async () => {
     const { tokens: issued } = await tokens("mcp:write");
@@ -373,7 +373,7 @@ describe("OAuth authorization", () => {
     expect(challenge).toContain('error="insufficient_scope"');
     expect(challenge).toContain('scope="mcp:read mcp:write"');
     expect(challenge).toContain(`resource_metadata="${METADATA}"`);
-    expect(env.db.diagrams.size).toBe(0);
+    expect(env.db.count("diagrams")).toBe(0);
   });
   it("rejects an incorrect PKCE verifier and never redeems an authorization code twice", async () => {
     const auth = await authorize();
