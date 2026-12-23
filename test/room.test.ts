@@ -6,6 +6,7 @@ import { storedElementSchema, serverMessageSchema } from "@/shared/schemas.ts";
 // DiagramRoom on real D1 SQL and fake room/R2 storage: ops layer, snapshots, merge rule, presence.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AGENT_STROKE, type El, type ClientMessage } from "@/shared/protocol.ts";
+import { MAX_SCENE_ELEMENTS } from "@/worker/request-limits.ts";
 import { DiagramRoom, TOMBSTONE_TTL_MS } from "@/worker/room.ts";
 import { makeEnv, makeRoom, makeRoomCtx, makeWs } from "@test/helpers/fakes.ts";
 import { strictFake } from "@test/helpers/strict-fake.ts";
@@ -493,6 +494,37 @@ describe("concurrent-edit merge rule", () => {
   });
 });
 
+describe("rejected canvas messages", () => {
+  // 1008 is final for the tab, so it must stay reserved for a deleted board or lost sign-in.
+  it("closes with a recoverable code when a message is invalid", async () => {
+    const { env } = makeEnv();
+    const room = await makeRoom(env);
+    const ws = makeWs();
+    const close = vi.fn();
+    ws.close = close;
+    await room.webSocketMessage(ws, JSON.stringify({ type: "update", elements: [{ id: "bad" }] }));
+    expect(close).toHaveBeenCalledExactlyOnceWith(4400, "Invalid canvas message");
+    expect(await room.getRaw()).toEqual([]);
+  });
+
+  it("closes with a recoverable code when the board is full", async () => {
+    const { env } = makeEnv();
+    const room = await makeRoom(env);
+    const ws = makeWs();
+    const close = vi.fn();
+    ws.close = close;
+
+    const send = (elements: El[]) =>
+      room.webSocketMessage(ws, JSON.stringify({ type: "update", elements }));
+
+    await send(Array.from({ length: MAX_SCENE_ELEMENTS }, (_, i) => rect(`n${i}`, 0, 0)));
+    expect(close).not.toHaveBeenCalled();
+    await send([rect("one-too-many", 0, 0)]);
+    expect(close).toHaveBeenCalledExactlyOnceWith(4413, "Diagram element limit reached");
+    expect(await room.getRaw()).toHaveLength(MAX_SCENE_ELEMENTS);
+  });
+});
+
 /** One canvas flush of an element being dragged: every pointer move bumps its version. */
 const stroke = (id: string, version: number): El => ({ ...rect(id, version, 0), version });
 
@@ -605,7 +637,7 @@ describe("canvas update budget", () => {
     const observer = tab();
 
     await send(sender.ws, stroke("offline-d1", 1));
-    expect(sender.close).toHaveBeenCalledWith(1008, expect.any(String));
+    expect(sender.close).toHaveBeenCalledWith(1008, "Sign in again");
     expect(await versionOf("offline-d1")).toBeUndefined();
     expect(observer.ws.sent).toEqual([]);
   });

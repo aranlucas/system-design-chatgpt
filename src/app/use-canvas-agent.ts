@@ -1,5 +1,5 @@
 import { z } from "zod/mini";
-import { errorMessage } from "../shared/errors.ts";
+import { rpcErrorMessage } from "./rpc-error.ts";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { convertToExcalidrawElements, exportScene, getCommonBounds } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
@@ -199,7 +199,7 @@ export function useCanvasAgent(
           send({ type: "rpc_result", reqId: msg.reqId, ok: true, data: { elements: converted } });
         }
       } catch (e) {
-        send({ type: "rpc_result", reqId: msg.reqId, ok: false, error: errorMessage(e) });
+        send({ type: "rpc_result", reqId: msg.reqId, ok: false, error: rpcErrorMessage(e) });
       }
     },
     [send, showFocus, apiRef],

@@ -92,3 +92,20 @@ export interface MermaidResult {
 }
 
 export const AGENT_STROKE = "#6741d9";
+
+/** Longest error a tab may send back in an `rpc_result`. */
+export const MAX_RPC_ERROR_LENGTH = 1000;
+
+/** WebSocket close code that tells a tab to stop reconnecting; its reason says why. */
+export const FINAL_CLOSE = 1008;
+
+/**
+ * Closes the room sends about a tab's access or messages. Only a deleted board or a missing
+ * sign-in is final. The 44xx closes are recoverable, so the tab reconnects.
+ */
+export const ROOM_CLOSE = {
+  deleted: { code: FINAL_CLOSE, reason: "Diagram deleted" },
+  signIn: { code: FINAL_CLOSE, reason: "Sign in again" },
+  invalidMessage: { code: 4400, reason: "Invalid canvas message" },
+  elementLimit: { code: 4413, reason: "Diagram element limit reached" },
+} as const;

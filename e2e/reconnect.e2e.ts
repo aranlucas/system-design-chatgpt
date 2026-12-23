@@ -204,3 +204,42 @@ for (const status of [401, 403]) {
       .toBe(true);
   });
 }
+
+const recoverableCloses = [
+  {
+    code: 4413,
+    reason: "Diagram element limit reached",
+    status: "Diagram is full. Your latest changes are not saved. Reconnecting…",
+  },
+  { code: 4400, reason: "Invalid canvas message", status: "Offline, reconnecting…" },
+];
+
+for (const { code, reason, status } of recoverableCloses) {
+  test(`a "${reason}" close keeps the canvas editable and reconnects`, async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.addInitScript(`
+      history.replaceState(null, "", "/d/reconnect123");
+      ${socketFixture}
+    `);
+    await app.open("/");
+    await expect
+      .poll(() => browser.evaluate("document.title.includes('Reconnect board')"))
+      .toBe(true);
+    await browser.evaluate(`() => {
+      window.__closed = window.__socket;
+      window.__closed.close();
+      window.__closed.dispatchEvent(
+        new CloseEvent('close', { code: ${code}, reason: '${reason}' })
+      );
+    }`);
+    await expect(screen.getByText(status)).toBeVisible();
+    await app.screenshot(`close-${code}`);
+    await expect(screen.getByRole("alert")).toHaveCount(0);
+    await expect
+      .poll(() => browser.evaluate("window.__socket !== window.__closed"), { timeout: 10_000 })
+      .toBe(true);
+  });
+}
