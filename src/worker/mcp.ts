@@ -726,7 +726,8 @@ export function buildServer(env: Env, ctx: McpRequestContext, principal: McpPrin
   server.registerTool(
     "list_snapshots",
     {
-      description: "Versions, newest first (auto = taken before each agent edit).",
+      description:
+        "Versions, newest first: up to 50 named checkpoints and the 30 latest automatic ones (auto = taken before each agent edit).",
       inputSchema: z.object({ diagram: diagramArg }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },

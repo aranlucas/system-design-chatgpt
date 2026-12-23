@@ -80,8 +80,9 @@ arbitrary downstream use; see `src/shared/protocol.ts` and `src/shared/schemas.t
 D1 metadata and R2 objects are separate writes. Snapshots write R2 before D1; a crash
 between them can orphan an object. Restore validates the stored scene, takes a safety
 snapshot, then applies it, returning `undoSnapshotId`. There is no automatic snapshot
-retention, and the current listing exposes only the latest 30 by default. A displayed
-version list is not the complete retained history.
+retention. The listing exposes the latest 50 named checkpoints and, separately, the
+latest 30 automatic snapshots, so a displayed version list is not the complete
+retained history.
 
 Owner deletion records a marker and closes sockets before erasing files, snapshots,
 subscriptions, library metadata and room contents. The ownership record and deletion

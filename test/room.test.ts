@@ -290,6 +290,37 @@ describe("DiagramRoom ops layer", () => {
     expect(await positions()).toEqual(before);
   });
 
+  it("keeps a named checkpoint listed and restorable after a session of agent edits", async () => {
+    const { env } = makeEnv();
+    const room = await makeRoom(env);
+    let time = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (time += 1));
+
+    try {
+      const checkpoint = await room.snapshot("baseline before scaling");
+
+      for (let i = 0; i < 31; i++) {
+        // oxlint-disable-next-line no-await-in-loop -- each edit snapshots the previous one
+        await room.applyPatch([{ op: "add_node", label: `Node ${i}` }]);
+      }
+
+      const latest = await room.snapshot("after scaling");
+      const listed = await room.listSnapshots();
+      expect(listed.filter((s) => s.kind === "named").map((s) => s.id)).toEqual([
+        latest.id,
+        checkpoint.id,
+      ]);
+      expect(listed.filter((s) => s.kind === "auto")).toHaveLength(30);
+      const times = listed.map((s) => s.createdAt);
+      expect(times).toEqual(times.toSorted((a, b) => b - a));
+
+      await room.restore(checkpoint.id);
+      expect((await graphOf(room)).nodes ?? []).toHaveLength(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("snapshots restore and undo", async () => {
     const { env } = makeEnv();
     const room = await makeRoom(env);

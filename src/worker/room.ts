@@ -81,6 +81,10 @@ function isTextFrame(value: string | ArrayBuffer): value is string {
 
 const RPC_TIMEOUT_MS = 20_000;
 
+const NAMED_SNAPSHOT_LIMIT = 50;
+
+const AUTO_SNAPSHOT_LIMIT = 30;
+
 /**
  * How long a deleted element is kept before it is dropped from storage and `init`.
  * Tabs that were already connected need the tombstone to see the delete, so this
@@ -880,14 +884,18 @@ export class DiagramRoom extends DurableObject<Env> {
     return meta;
   }
 
-  async listSnapshots(limit = 30): Promise<SnapshotMeta[]> {
-    const { results } = await this.env.DB.prepare(
-      "SELECT id, name, kind, created_at AS createdAt, element_count AS elements FROM snapshots WHERE diagram_id = ? ORDER BY created_at DESC LIMIT ?",
-    )
-      .bind(this.diagramId, limit)
-      .all<SnapshotMeta>();
+  /** Newest first. Each kind has its own cap, so agent edits cannot push out a named checkpoint. */
+  async listSnapshots(): Promise<SnapshotMeta[]> {
+    const newest = this.env.DB.prepare(
+      "SELECT id, name, kind, created_at AS createdAt, element_count AS elements FROM snapshots WHERE diagram_id = ? AND kind = ? ORDER BY created_at DESC LIMIT ?",
+    );
 
-    return results;
+    const [named, auto] = await Promise.all([
+      newest.bind(this.diagramId, "named", NAMED_SNAPSHOT_LIMIT).all<SnapshotMeta>(),
+      newest.bind(this.diagramId, "auto", AUTO_SNAPSHOT_LIMIT).all<SnapshotMeta>(),
+    ]);
+
+    return [...named.results, ...auto.results].toSorted((a, b) => b.createdAt - a.createdAt);
   }
 
   async restore(snapshotId: string) {
