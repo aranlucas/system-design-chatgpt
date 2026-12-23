@@ -217,7 +217,12 @@ function rpcResponse(
   principal = testPrincipal(),
 ) {
   const target =
-    method === "resources/read" ? params.uri : method === "tools/call" ? params.name : undefined;
+    method === "resources/read"
+      ? params.uri
+      : // The 2026-07-28 header rules require Mcp-Name to mirror params.name.
+        method === "tools/call" || method === "events/subscribe" || method === "events/unsubscribe"
+        ? params.name
+        : undefined;
 
   const headers = new Headers({
     "content-type": "application/json",
