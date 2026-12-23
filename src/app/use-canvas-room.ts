@@ -74,6 +74,11 @@ export function useCanvasRoom(id: string) {
   // The room refused an edit because the board is full, and has not stored it since.
   const unsaved = useRef(false);
   const awaitingSaved = useRef(false);
+  // Elements the room has, or may have: a deletion of any other element is never sent, since
+  // even a tombstone needs space on a full board.
+  const stored = useRef(new Set<string>());
+  const unconfirmed = useRef(new Set<string>()); // sent, and absent from every receipt so far
+  const refused = useRef(false); // closed with 4413, and no init received since
   const wsUrl = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws/${id}`;
   const collaborators = useRef(new Map<SocketId, Collaborator>());
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
@@ -157,6 +162,17 @@ export function useCanvasRoom(id: string) {
     unsaved.current = value;
     setBoardFull(value);
   };
+
+  useEffect(() => {
+    if (!boardFull) {
+      return;
+    }
+
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [boardFull]);
 
   // ---------- connection ----------
   const accessProbe = useRef<AbortController | null>(null);
@@ -242,6 +258,7 @@ export function useCanvasRoom(id: string) {
       // shows this one as a notice.
       if (event.code === ROOM_CLOSE.elementLimit.code) {
         markUnsaved(true);
+        refused.current = true;
 
         return;
       }
@@ -273,6 +290,15 @@ export function useCanvasRoom(id: string) {
 
         for (const e of msg.elements) {
           synced.current.set(e.id, e.version);
+          stored.current.add(e.id);
+        }
+
+        // Every connection resends all unconfirmed elements, and the room takes nothing more
+        // from a connection it refused. So after a refusal, an element missing here was not
+        // stored. After any other disconnect it may still be, so its deletion must be sent.
+        if (refused.current) {
+          refused.current = false;
+          unconfirmed.current.clear();
         }
 
         api.updateScene({ elements: merged, captureUpdate: CaptureUpdateAction.NEVER });
@@ -305,6 +331,7 @@ export function useCanvasRoom(id: string) {
 
         for (const e of msg.elements) {
           synced.current.set(e.id, Math.max(e.version, synced.current.get(e.id) ?? 0));
+          stored.current.add(e.id);
         }
 
         api.updateScene({ elements: merged, captureUpdate: CaptureUpdateAction.NEVER });
@@ -401,8 +428,13 @@ export function useCanvasRoom(id: string) {
         continue;
       }
 
+      if (e.isDeleted && !stored.current.has(e.id) && !unconfirmed.current.has(e.id)) {
+        continue;
+      }
+
       if (e.version > (synced.current.get(e.id) ?? 0)) {
         changed.push(e);
+        unconfirmed.current.add(e.id);
         synced.current.set(e.id, e.version);
       }
     }

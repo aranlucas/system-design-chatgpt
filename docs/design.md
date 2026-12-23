@@ -42,10 +42,12 @@ canvas updates in memory, per tab and per board, with headroom above that cadenc
 there is one room per board, so the count is exact and adds no D1 call to an edit.
 Exceeding it closes the tab with 1013; the tab reconnects and re-syncs from `init`.
 A rejected message (4400) or a full board (4413) is also recoverable. While a full board
-keeps refusing an edit, the tab stays editable, retries, and offers **Download local copy**.
-Its updates then set `confirm`, and the room answers `saved` once it has stored them, which
-clears the notice. Only 1008, for a
-deleted board or a missing sign-in, stops the tab from reconnecting.
+keeps refusing an edit, the tab stays editable, retries, offers **Download local copy** and
+warns before leaving. Its updates then set `confirm`, and the room answers `saved` once it
+has stored them, which clears the notice. Tombstones count towards the limit, so a tab does not send the deletion
+of an element the room refused; deleting what did not fit therefore recovers the board. If
+the room may have stored the element, its deletion is still sent. Only 1008, for a deleted
+board or a missing sign-in, stops the tab from reconnecting.
 
 Agent operations work on cloned elements and commit before broadcasting. Batches
 return per-operation results and may partially succeed; callers must inspect those

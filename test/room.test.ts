@@ -538,9 +538,38 @@ describe("rejected canvas messages", () => {
     expect(ws.sent).toEqual([]);
     await send([rect("too", 0, 0), rect("many", 0, 0)], true);
     expect(ws.sent).toEqual([]);
-    await send([rect("fits", 0, 0)], true);
-    expect(ws.sent).toEqual([JSON.stringify({ type: "saved" })]);
+
+    const reconnected = makeWs();
+    await room.webSocketMessage(
+      reconnected,
+      JSON.stringify({ type: "update", elements: [rect("fits", 0, 0)], confirm: true }),
+    );
+    expect(reconnected.sent).toEqual([JSON.stringify({ type: "saved" })]);
     expect(await room.getRaw()).toHaveLength(MAX_SCENE_ELEMENTS);
+  });
+
+  // The tab treats a refusal as proof that nothing it sent afterwards was stored.
+  it("stores nothing more from a tab it refused, but accepts deletions after it reconnects", async () => {
+    const { env } = makeEnv();
+    const room = await makeRoom(env);
+    const ws = makeWs();
+    ws.close = vi.fn();
+
+    const send = (from: WebSocket, elements: El[]) =>
+      room.webSocketMessage(from, JSON.stringify({ type: "update", elements }));
+
+    await send(
+      ws,
+      Array.from({ length: MAX_SCENE_ELEMENTS - 1 }, (_, i) => rect(`n${i}`, 0, 0)),
+    );
+    await send(ws, [rect("too", 0, 0), rect("many", 0, 0)]);
+    await send(ws, [rect("in-flight", 0, 0)]);
+    expect((await room.getRaw()).map((el) => el.id)).not.toContain("in-flight");
+
+    await send(makeWs(), [{ ...rect("n0", 0, 0), isDeleted: true, version: 2 }]);
+    const live = await room.getRaw();
+    expect(live).toHaveLength(MAX_SCENE_ELEMENTS - 2);
+    expect(live.map((el) => el.id)).not.toContain("n0");
   });
 });
 
