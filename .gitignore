@@ -2,6 +2,7 @@ node_modules
 dist
 .wrangler
 .dev.vars
+.env.local
 public/mcp-view.html
 public/mcp-workspace.html
 
