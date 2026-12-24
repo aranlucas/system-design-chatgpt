@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
-import { elementAttribute, requiredElementAttribute } from "@/shared/element-attributes.ts";
+import {
+  elementAttribute,
+  requiredElementAttribute,
+  type ElementAttributes,
+} from "@/shared/element-attributes.ts";
 import { storedElementSchema } from "@/shared/schemas.ts";
+
+type MalformedField = [key: keyof ElementAttributes, value: unknown];
 
 const core = {
   id: "attribute-test",
@@ -56,6 +62,29 @@ describe("typed reads of opaque Excalidraw extensions", () => {
     expect(() =>
       elementAttribute({ ...core, startBinding: { elementId: 42 } }, "startBinding"),
     ).toThrow(/Invalid input/);
+  });
+
+  test.each<MalformedField>([
+    ["text", null],
+    ["fontSize", "20"],
+    ["fontSize", Number.NaN],
+    ["labelPosition", Infinity],
+    ["elbowed", 1],
+    ["frameId", 7],
+    ["groupIds", null],
+    ["groupIds", ["group", 7]],
+    ["points", [[0, 0, 0]]],
+    ["points", [[0, null]]],
+    ["boundElements", [{ id: "arrow" }]],
+    ["startBinding", {}],
+    ["endBinding", { elementId: "node", fixedPoint: [0.5] }],
+    ["endBinding", { elementId: "node", gap: null }],
+    ["customData", "agent"],
+    ["customData", { componentPart: "yes" }],
+    ["customData", { author: null }],
+    ["roundness", { type: "round" }],
+  ])("rejects a malformed %s: %j", (key, value) => {
+    expect(() => elementAttribute({ ...core, [key]: value }, key)).toThrow(/Invalid input/);
   });
 
   test("requires values only for operations that declare the field mandatory", () => {

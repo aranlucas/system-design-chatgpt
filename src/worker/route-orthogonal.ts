@@ -107,7 +107,21 @@ type SearchNode = {
   start: SidePort;
 };
 
-type HeapItem<T> = { f: number; v: T };
+/** What a search needs that depends only on the shapes, not on the other routes. */
+type Grid = {
+  gx: number[];
+  gy: number[];
+  /** 1 for each vertex a route may pass through. */
+  free: Uint8Array;
+  starts: SidePort[];
+  ends: SidePort[];
+  /** For each search state (vertex * 4 + direction), 1 + the index in `ends` it arrives at, or 0. */
+  goals: Uint8Array;
+  id: (x: number, y: number) => number;
+  isFree: (p: Pt) => boolean;
+  leadOut: (p: Pt, dir: number) => Pt;
+  stubClear: (a: Pt, b: Pt) => boolean;
+};
 
 type LabelSpot = { t: number; box: Box };
 
@@ -215,61 +229,68 @@ function sidePorts(b: Box, other: Box, gap: number): SidePort[] {
   });
 }
 
-/** Binary min-heap keyed by f. */
+/** Binary min-heap keyed by f. Keys sit in their own array, so comparing them follows no pointers. */
 class Heap<T> {
-  private items: HeapItem<T>[] = [];
+  private keys: number[] = [];
+  private items: T[] = [];
   get size() {
     return this.items.length;
   }
   push(f: number, v: T) {
-    const a = this.items;
-    a.push({ f, v });
-    let i = a.length - 1;
+    const { keys, items } = this;
+    let i = keys.length;
+    keys.push(f);
+    items.push(v);
 
     while (i > 0) {
       const p = (i - 1) >> 1;
 
-      if (a[p].f <= a[i].f) {
+      if (keys[p] <= f) {
         break;
       }
 
-      [a[p], a[i]] = [a[i], a[p]];
+      keys[i] = keys[p];
+      items[i] = items[p];
       i = p;
     }
+
+    keys[i] = f;
+    items[i] = v;
   }
   pop(): T {
-    const a = this.items;
-    const top = a[0];
-    const last = requiredValue(a.pop(), "a.pop()");
+    const { keys, items } = this;
+    const top = items[0];
+    const f = requiredValue(keys.pop(), "keys.pop()");
+    const last = requiredValue(items.pop(), "items.pop()");
+    const size = keys.length;
 
-    if (a.length) {
-      a[0] = last;
+    if (size) {
       let i = 0;
 
       for (;;) {
         const l = 2 * i + 1;
         const r = l + 1;
 
-        let m = i;
-
-        if (l < a.length && a[l].f < a[m].f) {
-          m = l;
-        }
-
-        if (r < a.length && a[r].f < a[m].f) {
-          m = r;
-        }
-
-        if (m === i) {
+        if (l >= size) {
           break;
         }
 
-        [a[m], a[i]] = [a[i], a[m]];
+        const m = r < size && keys[r] < keys[l] ? r : l;
+
+        if (keys[m] >= f) {
+          break;
+        }
+
+        keys[i] = keys[m];
+        items[i] = items[m];
         i = m;
       }
+
+      keys[i] = f;
+      items[i] = last;
     }
 
-    return top.v;
+    return top;
   }
 }
 
@@ -397,10 +418,13 @@ export function routeOrthogonal(
     (a, b) => routeDistance(a) - routeDistance(b) || (a.id < b.id ? -1 : 1),
   );
 
-  const grids = new Map<string, Uint8Array>();
+  const grids = new Map<string, Grid>();
   const state = new Map<string, Found>();
   const key = (b: Box, s: Side, along = 0) => `${b.x},${b.y},${b.w},${b.h}:${s}:${along}`;
-  const pair = (r: RouteRequest) => [key(r.from, "top"), key(r.to, "top")].toSorted().join("|");
+
+  const pairs = new Map(
+    requests.map((r) => [r.id, [key(r.from, "top"), key(r.to, "top")].toSorted().join("|")]),
+  );
 
   const context = (req: RouteRequest) => {
     const segs = [...fixedSegs];
@@ -422,7 +446,7 @@ export function routeOrthogonal(
       ]) {
         sides.set(k, (sides.get(k) ?? 0) + 1);
 
-        if (pair(r) === pair(req)) {
+        if (pairs.get(r.id) === pairs.get(req.id)) {
           twins.add(k);
         }
       }
@@ -524,12 +548,15 @@ export function routeOrthogonal(
 
   return out;
 
-  function routeOne(
-    req: RouteRequest,
-    routed: Seg[],
-    sideCost: SideCost,
-    reach: number | null,
-  ): Found {
+  /** Computed once per route and search area, then reused across reroute rounds. */
+  function gridFor(req: RouteRequest, reach: number | null): Grid {
+    const gridKey = `${req.id}:${String(reach)}`;
+    const cached = grids.get(gridKey);
+
+    if (cached) {
+      return cached;
+    }
+
     // The search area: around both shapes, or everywhere.
     const region =
       reach === null
@@ -598,62 +625,70 @@ export function routeOrthogonal(
     const gy = uniq([...ys, ...mids(ys)]);
     const xi = new Map(gx.map((v, i) => [v, i]));
     const yi = new Map(gy.map((v, i) => [v, i]));
-    const free = (p: Pt) => inBounds(p) && within(p) && !edges.some((b) => inside(p, b));
-    // Which vertices are free and which unit moves are clear depend only on this route's shapes,
-    // not on the other routes, so they're computed once and reused across reroute rounds.
-    const W0 = gx.length;
-    const H0 = gy.length;
+    const isFree = (p: Pt) => inBounds(p) && within(p) && !edges.some((b) => inside(p, b));
+    const W = gx.length;
+    const H = gy.length;
     // Every obstacle edge is a grid line and so is the middle of every gap, so each obstacle has a
     // line strictly inside it: a step between neighbouring points is clear exactly when both are
     // free. Free points are found by blanking the cells each obstacle covers.
-    const gridKey = `${req.id}:${String(reach)}`;
-    let freeV = grids.get(gridKey);
+    const freeV = new Uint8Array(W * H);
 
-    if (!freeV) {
-      freeV = new Uint8Array(W0 * H0);
-
-      for (let j = 0; j < H0; j++) {
-        for (let i = 0; i < W0; i++) {
-          const p = { x: gx[i], y: gy[j] };
-          freeV[j * W0 + i] = inBounds(p) && within(p) ? 1 : 0;
-        }
+    for (let j = 0; j < H; j++) {
+      for (let i = 0; i < W; i++) {
+        const p = { x: gx[i], y: gy[j] };
+        freeV[j * W + i] = inBounds(p) && within(p) ? 1 : 0;
       }
-
-      for (const o of edges) {
-        const i0 = firstAbove(gx, o.x);
-        const i1 = firstAtOrAbove(gx, o.x + o.w);
-
-        const j0 = firstAbove(gy, o.y);
-        const j1 = firstAtOrAbove(gy, o.y + o.h);
-
-        for (let j = j0; j < j1; j++) {
-          freeV.fill(0, j * W0 + i0, j * W0 + i1);
-        }
-      }
-
-      grids.set(gridKey, freeV);
     }
 
-    const grid = freeV;
+    for (const o of edges) {
+      const i0 = firstAbove(gx, o.x);
+      const i1 = firstAtOrAbove(gx, o.x + o.w);
+
+      const j0 = firstAbove(gy, o.y);
+      const j1 = firstAtOrAbove(gy, o.y + o.h);
+
+      for (let j = j0; j < j1; j++) {
+        freeV.fill(0, j * W + i0, j * W + i1);
+      }
+    }
+
     // The stub between a side and its lead-out point crosses its own shape's clearance by design.
     const stubClear = (a: Pt, b: Pt) => !others.some((o) => segmentBlocked(a, b, o));
 
-    const goal = new Map<number, SidePort>();
-    const W = gx.length;
+    const goals = new Uint8Array(W * H * 4);
 
     const id = (x: number, y: number) =>
       requiredValue(yi.get(y), "yi.get(y)") * W + requiredValue(xi.get(x), "xi.get(x)");
 
-    for (const e of ends) {
+    for (const [index, e] of ends.entries()) {
       const q = leadOut(e.p, e.dir);
 
-      if (!free(q)) {
+      if (!isFree(q)) {
         continue;
       }
 
       // Arriving means travelling opposite to the side's outward direction.
-      goal.set(id(q.x, q.y) * 4 + ((e.dir + 2) % 4), e);
+      goals[id(q.x, q.y) * 4 + ((e.dir + 2) % 4)] = index + 1;
     }
+
+    const grid: Grid = { gx, gy, free: freeV, starts, ends, goals, id, isFree, leadOut, stubClear };
+    grids.set(gridKey, grid);
+
+    return grid;
+  }
+
+  function routeOne(
+    req: RouteRequest,
+    routed: Seg[],
+    sideCost: SideCost,
+    reach: number | null,
+  ): Found {
+    const { gx, gy, free, starts, ends, goals, id, isFree, leadOut, stubClear } = gridFor(
+      req,
+      reach,
+    );
+
+    const W = gx.length;
 
     // Other routes, horizontal ones sorted by y and vertical ones by x, so a step only looks at
     // the few that lie in its own band.
@@ -705,7 +740,7 @@ export function routeOrthogonal(
     for (const s of starts) {
       const q = leadOut(s.p, s.dir);
 
-      if (!free(q) || !stubClear(s.p, q)) {
+      if (!isFree(q) || !stubClear(s.p, q)) {
         continue;
       }
 
@@ -728,10 +763,10 @@ export function routeOrthogonal(
 
       best[k] = n.g;
       expanded++;
-      const done = goal.get(k);
+      const done = goals[k];
 
-      if (done && stubClear(n.p, done.p)) {
-        found = { node: n, end: done };
+      if (done && stubClear(n.p, ends[done - 1].p)) {
+        found = { node: n, end: ends[done - 1] };
         break;
       }
 
@@ -743,7 +778,7 @@ export function routeOrthogonal(
         const i = (n.v % W) + DIRS[d].x;
         const j = Math.floor(n.v / W) + DIRS[d].y;
 
-        if (i < 0 || j < 0 || i >= W || j >= gy.length || !grid[j * W + i]) {
+        if (i < 0 || j < 0 || i >= W || j >= gy.length || !free[j * W + i]) {
           continue;
         }
 
@@ -755,23 +790,15 @@ export function routeOrthogonal(
         }
 
         const g = n.g + stepCost[step] + (d === n.dir ? 0 : BEND);
+        const v = j * W + i;
 
-        const next: SearchNode = {
-          v: id(q.x, q.y),
-          dir: d,
-          g,
-          prev: n,
-          p: q,
-          start: n.start,
-        };
-
-        if (best[next.v * 4 + d] <= g) {
+        if (best[v * 4 + d] <= g) {
           continue;
         }
 
-        const endBonus = goal.get(next.v * 4 + d)
-          ? sideCost(req.to, requiredValue(goal.get(next.v * 4 + d), "goal.get(next.v * 4 + d)"))
-          : 0;
+        const arrival = goals[v * 4 + d];
+        const endBonus = arrival ? sideCost(req.to, ends[arrival - 1]) : 0;
+        const next: SearchNode = { v, dir: d, g, prev: n, p: q, start: n.start };
 
         heap.push(g + endBonus + h(q), next);
       }
@@ -834,7 +861,21 @@ function placeLabel(
 ): LabelSpot {
   const total = length(pts) || 1;
   const own = new Set(pts.slice(1).map((p, i) => `${pts[i].x},${pts[i].y},${p.x},${p.y}`));
-  const mine = (s: Seg) => own.has(`${s.a.x},${s.a.y},${s.b.x},${s.b.y}`);
+
+  const blocked = [...avoid, from, to];
+
+  const others = routes.flatMap((s) =>
+    own.has(`${s.a.x},${s.a.y},${s.b.x},${s.b.y}`)
+      ? []
+      : [
+          {
+            x: Math.min(s.a.x, s.b.x),
+            y: Math.min(s.a.y, s.b.y),
+            w: Math.abs(s.b.x - s.a.x) || 1,
+            h: Math.abs(s.b.y - s.a.y) || 1,
+          },
+        ],
+  );
 
   const hits = (b: Box, o: Box) =>
     b.x < o.x + o.w && o.x < b.x + b.w && b.y < o.y + o.h && o.y < b.y + b.h;
@@ -873,25 +914,14 @@ function placeLabel(
         score += 120;
       }
 
-      for (const o of [...avoid, from, to]) {
+      for (const o of blocked) {
         if (hits(box, o)) {
           score += 1000;
         }
       }
 
-      for (const s of routes) {
-        if (mine(s)) {
-          continue;
-        }
-
-        const sb = {
-          x: Math.min(s.a.x, s.b.x),
-          y: Math.min(s.a.y, s.b.y),
-          w: Math.abs(s.b.x - s.a.x) || 1,
-          h: Math.abs(s.b.y - s.a.y) || 1,
-        };
-
-        if (hits(box, sb)) {
+      for (const o of others) {
+        if (hits(box, o)) {
           score += 300;
         }
       }

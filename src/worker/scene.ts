@@ -468,6 +468,9 @@ const roundBindingCoordinate = (v: number) => Math.round(v * 1e4) / 1e4;
 export class Scene {
   els: Map<string, El>;
   private changed = new Set<string>();
+  /** Caches of live(), groupMembers() and labelIn(); see forgetOrder(). */
+  private liveOrder?: readonly El[];
+  private liveLabels?: Map<string, El>;
   private liveGroups?: Map<string, El[]>;
   private refs = new Map<string, string>();
   private lastPlaced: string | null = null;
@@ -486,12 +489,22 @@ export class Scene {
 
   // ---------- basics ----------
 
-  live(): El[] {
-    return [...this.els.values()]
+  /** Live elements in z-order. The list is shared until the next change to membership or order. */
+  live(): readonly El[] {
+    this.liveOrder ??= [...this.els.values()]
       .filter((e) => !e.isDeleted)
       .toSorted((a, b) =>
         (a.index ?? "") < (b.index ?? "") ? -1 : (a.index ?? "") > (b.index ?? "") ? 1 : 0,
       );
+
+    return this.liveOrder;
+  }
+
+  /** Call after any change to which elements are live, their order, groups or containers. */
+  private forgetOrder() {
+    this.liveOrder = undefined;
+    this.liveLabels = undefined;
+    this.liveGroups = undefined;
   }
 
   /** Live members in scene order, including members of nested groups. */
@@ -594,7 +607,7 @@ export class Scene {
   private add(el: El): El {
     el.index = generateKeyBetween(this.maxIndex(), null);
     this.els.set(el.id, el);
-    this.liveGroups = undefined;
+    this.forgetOrder();
     this.changed.add(el.id);
 
     return el;
@@ -610,8 +623,14 @@ export class Scene {
       return el;
     }
 
-    if (!patch || "groupIds" in patch || "index" in patch || "isDeleted" in patch) {
-      this.liveGroups = undefined;
+    if (
+      !patch ||
+      "groupIds" in patch ||
+      "index" in patch ||
+      "isDeleted" in patch ||
+      "containerId" in patch
+    ) {
+      this.forgetOrder();
     }
 
     Object.assign(el, patch);
@@ -700,17 +719,27 @@ export class Scene {
       return t;
     }
 
-    for (const e of this.els.values()) {
-      if (
-        !e.isDeleted &&
-        e.type === "text" &&
-        elementAttribute(e, "containerId") === container.id
-      ) {
-        return e;
+    return this.labelIn(container.id);
+  }
+
+  /** The first live text whose container is `id`, for containers that don't list it. */
+  private labelIn(id: string): El | undefined {
+    if (!this.liveLabels) {
+      const labels = new Map<string, El>();
+
+      for (const e of this.els.values()) {
+        const container =
+          !e.isDeleted && e.type === "text" ? elementAttribute(e, "containerId") : undefined;
+
+        if (container && !labels.has(container)) {
+          labels.set(container, e);
+        }
       }
+
+      this.liveLabels = labels;
     }
 
-    return undefined;
+    return this.liveLabels.get(id);
   }
 
   labelOf(e: El): string {
@@ -846,12 +875,12 @@ export class Scene {
     return this.live()
       .filter(
         (e) =>
-          !exclude.has(e.id) &&
-          !elementAttribute(e, "customData")?.componentPart &&
-          !elementAttribute(e, "customData")?.componentLabel &&
           e.type !== "frame" &&
           e.type !== "arrow" &&
-          !(e.type === "text" && elementAttribute(e, "containerId")),
+          !exclude.has(e.id) &&
+          !(e.type === "text" && elementAttribute(e, "containerId")) &&
+          !elementAttribute(e, "customData")?.componentPart &&
+          !elementAttribute(e, "customData")?.componentLabel,
       )
       .map((e) => {
         const label = elementAttribute(e, "customData")?.icon ? this.boundText(e) : undefined;
@@ -1272,10 +1301,10 @@ export class Scene {
       const obstacles = this.live()
         .filter(
           (e) =>
+            (!frame || (elementAttribute(e, "frameId") ?? null) === fid) &&
             (this.isNode(e) ||
               Boolean(elementAttribute(e, "customData")?.componentLabel) ||
-              this.isNote(e)) &&
-            (!frame || (elementAttribute(e, "frameId") ?? null) === fid),
+              this.isNote(e)),
         )
         .map(boxOf);
 
@@ -2699,7 +2728,7 @@ export class Scene {
   }
 
   /** Add externally-converted elements (e.g. from Mermaid) as a block placed in free space. */
-  addForeign(elements: El[], author: Author) {
+  addForeign(elements: readonly El[], author: Author) {
     const live = elements
       .filter((e) => !e.isDeleted)
       .toSorted((a, b) =>
@@ -2742,7 +2771,7 @@ export class Scene {
   }
 
   /** Replace the whole scene with `target`, bumping versions so every client converges. */
-  restoreTo(target: El[]) {
+  restoreTo(target: readonly El[]) {
     const want = new Map(target.map((e) => [e.id, e]));
 
     for (const cur of this.els.values()) {
