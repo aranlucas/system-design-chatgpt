@@ -37,15 +37,3 @@ export function isOAuthPath(pathname: string): boolean {
     pathname.startsWith(`${PROTECTED_RESOURCE_METADATA}/`)
   );
 }
-
-/** The path prefixes the assets router must send to the Worker, not to index.html. */
-export const RUN_WORKER_FIRST = [
-  "/api/*",
-  "/ws/*",
-  "/d/*",
-  MCP_ROUTE,
-  AUTHORIZE_ENDPOINT,
-  "/oauth/*",
-  "/.well-known/oauth-*",
-  "/.well-known/openai-apps-challenge",
-];
