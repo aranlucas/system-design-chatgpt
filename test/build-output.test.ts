@@ -12,11 +12,20 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
+import {
+  cookies,
+  redirectTarget,
+  startBuiltWorker,
+  userInfoUrl,
+} from "@test/helpers/built-worker.ts";
+import { requiredTestValue } from "@test/helpers/required-test-value.ts";
 
 // Runs the real package scripts in a copy of the project, so the Build Output the
 // deploy commands upload is checked without racing the repository's own `build`.
 const root = process.cwd();
 let project: string;
+let production: ReturnType<typeof build>;
+let worker: Awaited<ReturnType<typeof startBuiltWorker>> | undefined;
 
 const workerConfigSchema = z.object({
   env: z.record(
@@ -56,7 +65,7 @@ function build(script: "build" | "build:preview") {
   return { isPreview, storage };
 }
 
-beforeAll(() => {
+beforeAll(async () => {
   project = mkdtempSync(join(tmpdir(), "sdc-build-"));
 
   const files = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
@@ -71,14 +80,17 @@ beforeAll(() => {
   }
 
   symlinkSync(join(root, "node_modules"), join(project, "node_modules"));
-});
 
-afterAll(() => {
+  production = build("build");
+  worker = await startBuiltWorker(join(project, ".cloudflare/output/v1/workers/default"));
+}, 180_000);
+
+afterAll(async () => {
+  await worker?.dispose();
   rmSync(project, { recursive: true, force: true });
 });
 
 it("builds previews against their own storage, never production's", () => {
-  const production = build("build");
   const preview = build("build:preview");
 
   expect(production.isPreview).toBe(false);
@@ -90,3 +102,23 @@ it("builds previews against their own storage, never production's", () => {
     expect(preview.storage[key], key).not.toBe(production.storage[key]);
   }
 }, 180_000);
+
+// Node's fetch accepts redirect: "error" and the Workers runtime does not, so
+// shared-auth.test.ts cannot catch it.
+it("signs in through shared auth in the Workers runtime", async () => {
+  const { call, signIn } = requiredTestValue(worker);
+  const callback = await signIn();
+  expect(callback.status).toBe(302);
+  const session = await call("/api/auth/session", cookies(callback));
+  expect(await session.json()).toEqual({ signedIn: true });
+});
+
+it("refuses a redirecting UserInfo response without following it", async () => {
+  const { redirectUserInfo, requests, signIn } = requiredTestValue(worker);
+  redirectUserInfo();
+  const callback = await signIn();
+  expect(requests).toContain(userInfoUrl);
+  expect(requests).not.toContain(redirectTarget);
+  expect(callback.status).toBe(302);
+  expect(cookies(callback)).not.toContain("session_token=");
+});

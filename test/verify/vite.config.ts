@@ -28,10 +28,6 @@ export default defineConfig({
         worker: {
           ...loaded.worker,
           entrypoint: path("worker.ts"),
-          // shared-auth.ts fetches UserInfo with redirect: "error", which the runtime rejects
-          // without this flag. The deployed config does not set it: remove it here once sign-in
-          // works without it.
-          compatibilityFlags: [...(loaded.worker.compatibilityFlags ?? []), "fetch_redirect_error"],
           assets: {
             ...loaded.worker.assets,
             runWorkerFirst: [...RUN_WORKER_FIRST, "/verify/*"],

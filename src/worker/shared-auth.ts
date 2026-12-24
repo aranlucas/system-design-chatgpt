@@ -78,7 +78,9 @@ function auth(request: Request, env: Env, interactive = false) {
 
                   const response = await fetch(issuer + "/oauth2/userinfo", {
                     headers: { Authorization: "Bearer " + accessToken },
-                    redirect: "error",
+                    // Never send the access token on to a redirect. Workers rejects
+                    // redirect: "error", so a 3xx comes back here and fails the ok check.
+                    redirect: "manual",
                   });
 
                   if (!response.ok) {
