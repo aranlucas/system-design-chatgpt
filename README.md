@@ -12,69 +12,66 @@
   <a href="https://github.com/aranlucas/system-design-chatgpt/actions/workflows/ci.yml"><img src="https://github.com/aranlucas/system-design-chatgpt/actions/workflows/ci.yml/badge.svg" alt="Checks" /></a>
 </p>
 
-<p align="center">
-  <a href="#a-session">A session</a> ·
-  <a href="#what-you-can-do">Features</a> ·
-  <a href="docs/setup.md">Set up</a> ·
-  <a href="docs/design.md">Design</a>
-</p>
-
 System Design for ChatGPT is a collaborative Excalidraw canvas with a ChatGPT
 sidebar app and conversation panel. You and your agent work on the same diagram:
 the agent sees components and connections, edits them through MCP, and can discuss
 trade-offs against the system design rubric.
 
-## A session
+Sign in, create a diagram, connect your agent to the deployment's `/mcp` endpoint, and
+say “join” with your diagram URL:
 
-1. Sign in with shared auth and start a blank diagram or an interview, web-service,
-   URL-shortener, or realtime chat template.
-2. Open your board at `/d/<id>`. Only the signed-in owner can view or edit it.
-3. Connect your agent to the deployment's `/mcp` endpoint, approve shared auth,
-   and say “join” with your diagram URL.
-4. Ask “add a cache in front of the database,” select the write path, then ask
-   “what breaks at 10× traffic?” Agent edits appear on the shared canvas.
-5. Save checkpoints during the discussion. **Versions** can restore an earlier
-   scene; substantial agent edits also create automatic versions.
+```sh
+claude mcp add --transport http system-design https://design.example.com/mcp
+codex mcp add system-design --url https://design.example.com/mcp
+```
 
-## What you can do
+Only the signed-in owner can view or edit a board. Old share links grant no access.
+Screenshots, Mermaid conversion, and focus/point need an open canvas tab.
 
-- Draw together with cursors, selections, editable architecture icons, and frames.
-- Ask the agent to add, connect, rename, restyle, or move components. **Tidy** fixes
-  spacing and overlaps; full graph layout is opt-in.
-- Import Mermaid, take a screenshot, or point at components through an open canvas tab.
-- Use the full editor and diagram chooser in ChatGPT's sidebar/conversation panel.
-  **Use selection in chat** attaches the board and selection when the host supports it.
-  MCP Apps clients can also show an inline diagram preview.
-- Ask for a design review, next step, or capacity estimate through MCP prompts.
-- Save private templates, resume boards from **Your diagrams**, and subscribe to
-  board changes in hosts that support MCP Events.
+## Run locally
 
-## Get started
+Use the Node version in `.node-version` and pnpm version in `package.json`.
 
-See [setup](docs/setup.md) for local development, Cloudflare resources, shared auth,
-and MCP client connection commands. This repository contains configured resource
-IDs: provision your own resources and replace those IDs for a separate deployment.
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+```
 
-[Design](docs/design.md) explains trust boundaries, collaboration and recovery.
-[ChatGPT integration](docs/chatgpt-plugin-api.md) covers the direct Extensions
-protocol adapter and host validation. [ROADMAP.md](ROADMAP.md) records proposed
-product priorities; [release gates](docs/openai-plugin-readiness.md) cover public
-publishing preparation.
+Use the URL [Portless](https://github.com/vercel-labs/portless) prints. Its first run may
+need permission to bind port 443 and trust its local certificate. Sign-in needs an HTTPS
+development hostname you control that proxies to the app, plus the auth settings below in
+ignored `.dev.vars`.
 
-## Status and limits
+`pnpm ci:check` runs every check. Install its browser once with
+`pnpm exec e2e-web install chromium` (add `--with-deps` on Linux).
 
-Share links stop working as access credentials. Anyone who used one needs a
-shared-auth account from the operator. Old bookmarks prompt for sign-in and open
-only for the mapped owner. An account alone grants no access to someone else's
-board. Owners can permanently erase a board. Saved template copies remain independent.
+## Configure and deploy
 
-Screenshots, Mermaid conversion, and focus/point need an open canvas tab. The inline
-preview renders images and embeds as placeholders. MCP Events are best-effort with no
-replay; interactive OAuth cannot authorize an unattended client by itself.
+`cloudflare.config.ts` contains this deployment's resource IDs. For your own, create D1, R2
+and KV resources for production and preview with `pnpm exec cf`, replace the IDs and bucket
+names there, and apply `migrations/` to each D1. Never point previews at production.
+
+For each environment, create a separate confidential web client at
+[Auth operator](https://auth.aranlucas.workers.dev/account/operator) with the
+`authorization_code` grant, `client_secret_basic`, PKCE S256 and scopes
+`openid profile email`. Register its exact HTTPS callback, never a wildcard or loopback URL:
+
+- Production: `https://system-design-chatgpt.aranlucas.workers.dev/api/auth/callback/sidequest`
+- Preview: `https://design-preview.example.com/api/auth/callback/sidequest`
+- Development: `https://design-dev.example.com/api/auth/callback/sidequest`
+
+Set these as Worker secrets, separately per environment:
+
+| Secret                                 | Purpose                                                                                                |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET` | Shared auth client                                                                                     |
+| `BETTER_AUTH_SECRET`                   | Fresh random value, at least 32 characters                                                             |
+| `MCP_EVENT_CALLBACK_HOSTS`             | Optional. Exact, comma-separated hostnames of trusted MCP event receivers; empty rejects subscriptions |
+| `OPENAI_APPS_CHALLENGE`                | Optional. OpenAI domain verification token                                                             |
+
+Then run `pnpm run deploy`, or `pnpm deploy:preview`.
 
 The extension still needs validation in a deployed ChatGPT development plugin.
-Local repository checks do not establish host availability, OAuth compatibility,
-or nested-frame CSP behavior.
 
 This repository starts from
 [System Design Companion at `64b5b41`](https://github.com/aranlucas/system-design-companion/tree/64b5b415c59ac8d2f1fdf77e70fcba66e3716984).

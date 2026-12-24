@@ -291,8 +291,8 @@ it("rejects client_secret_post for an operator-created client", async () => {
 });
 
 it("documents only HTTPS web callbacks on non-loopback hosts", () => {
-  const guide = readFileSync("docs/setup.md", "utf8");
-  const callbacks = guide.split("`").filter((value) => value.endsWith(callback));
+  const readme = readFileSync("README.md", "utf8");
+  const callbacks = readme.split("`").filter((value) => value.endsWith(callback));
   expect(callbacks).toHaveLength(3);
 
   for (const value of callbacks) {
