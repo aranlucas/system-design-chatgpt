@@ -17,6 +17,22 @@ const RUN_WORKER_FIRST = [
 
 const COMPATIBILITY_FLAGS = ["nodejs_compat", "global_fetch_strictly_public"];
 
+// The Vite plugin passes only declared secrets to the local Worker. They are declared for the dev
+// server alone, so builds and deploys are unchanged. The values come from .env.schema.
+function devSecrets(mode: string | undefined) {
+  if (mode !== "development") {
+    return {};
+  }
+
+  return {
+    BETTER_AUTH_SECRET: bindings.secret(),
+    AUTH_CLIENT_ID: bindings.secret(),
+    AUTH_CLIENT_SECRET: bindings.secret(),
+    MCP_EVENT_CALLBACK_HOSTS: bindings.secret(),
+    OPENAI_APPS_CHALLENGE: bindings.secret(),
+  };
+}
+
 export default defineConfig((ctx) => {
   if (ctx.isPreview) {
     return {
@@ -86,6 +102,7 @@ export default defineConfig((ctx) => {
           exportName: "DiagramRoom",
         }),
         ASSETS: bindings.assets(),
+        ...devSecrets(ctx.mode),
       },
     },
   };

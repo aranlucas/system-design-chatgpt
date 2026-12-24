@@ -39,8 +39,11 @@ pnpm dev
 
 Use the URL [Portless](https://github.com/vercel-labs/portless) prints. Its first run may
 need permission to bind port 443 and trust its local certificate. Sign-in needs an HTTPS
-development hostname you control that proxies to the app, plus the auth settings below in
-ignored `.dev.vars`.
+development hostname you control that proxies to the app, plus the auth settings below.
+
+`pnpm dev` gets the variables in [`.env.schema`](.env.schema) from Infisical, using a login in
+the maintainer's macOS Keychain. Without that login, set `NO_INFISICAL=true` and supply the
+values you need. Delete any old `.dev.vars`: it replaces these values.
 
 `pnpm ci:check` runs every check. Install its browser once with
 `pnpm exec e2e-web install chromium` (add `--with-deps` on Linux).
