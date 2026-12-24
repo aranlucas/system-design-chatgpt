@@ -80,7 +80,7 @@ rm -rf $STATE $RUN; unset CURL_CA_BUNDLE
 ls -d $EVIDENCE && git status --short
 ```
 
-Expect `{"routes":[]}` and `Proxy stopped.` Keep `$EVIDENCE`. The checkout must show only your own changes.
+Expect `{"routes":[]}` and `Proxy stopped.` If Launch failed because another process had the port, `proxy stop` can name a PID and leave it running: check that it is this run's portless, then `kill` it. Keep `$EVIDENCE`. The checkout must show only your own changes.
 
 ## Report
 

@@ -16,6 +16,8 @@ export default defineConfig({
     cloudflare({
       persistState: { path: path("../../.cloudflare/verify") },
       types: { generate: false },
+      // Servers that start together can pick the same inspector port.
+      inspectorPort: false,
       config: (loaded) => {
         const workerFirst = loaded.worker.assets?.runWorkerFirst;
 
