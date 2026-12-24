@@ -90,4 +90,4 @@ pw close; kill $VITE; rm -rf $STATE
 
 ## Report
 
-Give each command, its exit code and the output that proves the change. If launch failed, quote `$OUT/vite.log`. State that shared auth was replaced and that `test/verify/vite.config.ts` sets `fetch_redirect_error`, which the deployed config does not, so this run cannot prove that deployed sign-in works. A ChatGPT host, event webhooks and Cloudflare's hosted D1, R2 and Durable Objects stay unverified. Against a deployed server, `apply_patch`, `restore` and `tidy` change the user's own boards and need their go-ahead.
+Give each command, its exit code and the output that proves the change. If launch failed, quote `$OUT/vite.log`. State that shared auth was replaced, so this run cannot prove that deployed sign-in works. A ChatGPT host, event webhooks and Cloudflare's hosted D1, R2 and Durable Objects stay unverified. Against a deployed server, `apply_patch`, `restore` and `tidy` change the user's own boards and need their go-ahead.
