@@ -8,7 +8,9 @@ const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.u
 
 export default defineConfig({
   define: { "import.meta.env.VITE_BUILD_SHA": JSON.stringify("verify") },
-  server: { host: "127.0.0.1", port: 5330, strictPort: true },
+  // Never read a developer's real .env or .dev.vars.
+  envDir: false,
+  server: { host: "127.0.0.1", strictPort: true },
   plugins: [
     react(),
     cloudflare({
