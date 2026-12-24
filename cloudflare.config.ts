@@ -1,7 +1,19 @@
 import { bindings, defineConfig, exports } from "cf/config";
 
 import * as entrypoint from "./src/worker/index.ts" with { type: "cf-worker" };
-import { RUN_WORKER_FIRST } from "./src/worker/oauth-paths.ts";
+
+// The paths the assets router must send to the Worker, not to index.html. Vite's dev server refuses
+// to load any file this config imports, so never import a module the Worker also uses.
+const RUN_WORKER_FIRST = [
+  "/api/*",
+  "/ws/*",
+  "/d/*",
+  "/mcp",
+  "/authorize",
+  "/oauth/*",
+  "/.well-known/oauth-*",
+  "/.well-known/openai-apps-challenge",
+];
 
 const COMPATIBILITY_FLAGS = ["nodejs_compat", "global_fetch_strictly_public"];
 
