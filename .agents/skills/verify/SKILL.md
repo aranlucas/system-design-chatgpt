@@ -14,7 +14,7 @@ Run everything from the repository root in one zsh shell, after `pnpm install`.
 The server runs through portless, as `pnpm dev` does, but with a private proxy. Sign-in needs HTTPS, so the proxy makes its own certificate authority, which only these commands trust. Runs in two checkouts can share a machine; two runs in one checkout cannot, because they share `$STATE`.
 
 ```sh
-EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; RUN=$(mktemp -d); STATE=.cloudflare/verify; NAME=verify.system-design-chatgpt
+EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; RUN=$(mktemp -d) && : > "$RUN/.verify-run" || RUN=; STATE=.cloudflare/verify; NAME=verify.system-design-chatgpt
 DB=44457e48-2445-4405-abc3-f5b514c6bee5
 export MCP_STORAGE_DIR=$EVIDENCE/inspector PORTLESS_STATE_DIR=$RUN/portless PORTLESS_HTTPS=1 PORTLESS_SYNC_HOSTS=0
 export PORTLESS_PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
@@ -76,7 +76,7 @@ Everything goes in `$EVIDENCE`, outside the repository. Open every screenshot. P
 pw close
 kill $APP; wait $APP
 portless list --json; [ -s "$PORTLESS_STATE_DIR/proxy.pid" ] && portless proxy stop
-rm -rf $STATE $RUN; unset CURL_CA_BUNDLE
+rm -rf $STATE; [ -f "${RUN:?}/.verify-run" ] && rm -rf "$RUN"; unset CURL_CA_BUNDLE
 ls -d $EVIDENCE && git status --short
 ```
 
