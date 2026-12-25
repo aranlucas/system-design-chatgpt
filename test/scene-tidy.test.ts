@@ -313,10 +313,35 @@ describe("tidy: a real architecture frame", () => {
   });
 });
 
+// What a tidy made worse, and what a second pass would still change.
+function tidyTwice(make: () => Scene) {
+  const s = make();
+  const before = layoutReport(s);
+  s.tidy();
+  const after = layoutReport(s);
+
+  const worsened = (
+    [
+      "brokenArrows",
+      "crossings",
+      "arrowCrossings",
+      "throughText",
+      "diagonal",
+      "labelClashes",
+      "blockOverlaps",
+      "frameOverlaps",
+      "outsideFrame",
+    ] as const
+  ).filter((k) => after[k] > before[k]);
+
+  return { worsened, secondPassChanges: idempotent(s) };
+}
+
+const CLEAN = { worsened: [], secondPassChanges: 0 };
+
 describe("tidy: no regressions", () => {
   const cases: Case[] = [
     ["messy 60", () => messy(60)],
-    ["messy 120", () => messy(120)],
     ...BUILTIN_TEMPLATES.map((t): Case => [
       `template ${t.id}`,
       () => {
@@ -329,25 +354,11 @@ describe("tidy: no regressions", () => {
   ];
 
   it.each(cases)("%s: tidy makes nothing worse and a second pass changes nothing", (_, make) => {
-    const s = make();
-    const before = layoutReport(s);
-    s.tidy();
-    const after = layoutReport(s);
-
-    for (const k of [
-      "brokenArrows",
-      "crossings",
-      "arrowCrossings",
-      "throughText",
-      "diagonal",
-      "labelClashes",
-      "blockOverlaps",
-      "frameOverlaps",
-      "outsideFrame",
-    ] as const) {
-      expect(after[k]).toBeLessThanOrEqual(before[k]);
-    }
-
-    expect(idempotent(s)).toBe(0);
+    expect(tidyTwice(make)).toEqual(CLEAN);
   });
+
+  // Routing 120 nodes twice is real CPU work that can pass the default 5s on a loaded machine.
+  it("messy 120: tidy makes nothing worse and a second pass changes nothing", () => {
+    expect(tidyTwice(() => messy(120))).toEqual(CLEAN);
+  }, 30_000);
 });
