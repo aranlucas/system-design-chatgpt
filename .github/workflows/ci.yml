@@ -15,15 +15,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ci:
+  check:
     if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    container:
-      # Match the playwright-core version in pnpm-lock.yaml. The image supplies
-      # its browser and Linux libraries without contacting Ubuntu mirrors per run.
-      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
-      options: --ipc=host
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,17 +36,65 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --strict-peer-dependencies
 
+      # `pnpm ci:check` runs these and the browser journeys in one go locally.
+      - name: Build, check and test
+        run: pnpm run --no-bail "/^(build|format:check|lint|test|typecheck)$/"
+
+  e2e:
+    if: ${{ github.event.pull_request.draft != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/3, 2/3, 3/3]
+    container:
+      # Match the playwright-core version in pnpm-lock.yaml. The image supplies
+      # its browser and Linux libraries without contacting Ubuntu mirrors per run.
+      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
+      options: --ipc=host
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm and Node.js
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          cache: true
+          save-cache: false
+          install: false
+          runtime: node@26
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --strict-peer-dependencies
+
       - name: Trust the mounted checkout for the build and browser test server
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Run the full local check
-        run: pnpm ci:check
+      - name: Browser journeys
+        run: pnpm build && pnpm test:e2e --shard=${{ matrix.shard }}
 
       - name: Upload browser reports and failure evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: reliability-e2e
+          name: reliability-e2e-${{ strategy.job-index }}
           path: .e2e/
           include-hidden-files: true
           retention-days: 7
+
+  # One stable name for the merge rule. It fails unless every job above passed.
+  ci:
+    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
+    needs: [check, e2e]
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done
