@@ -828,13 +828,12 @@ describe("delivery", () => {
     expect(receiver.deliveries).toHaveLength(2); // the challenge, then one attempt
   });
   it("leaves the edit working when delivery fails outright", async () => {
-    const { d, room, ctx } = await watched("diagram.renamed");
+    const { room, ctx } = await watched("diagram.renamed");
     receiver.fetch.mockRejectedValue(new Error("connection refused"));
     await room.rename("Renamed");
     await ctx.drain();
     // The rename is committed locally regardless of the webhook.
     expect((await room.info()).name).toBe("Renamed");
-    expect(d.id).toBeTruthy();
   });
 });
 

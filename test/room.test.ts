@@ -692,6 +692,10 @@ describe("canvas update budget", () => {
 });
 
 describe("presence and tab RPC", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("relays cursors, selections and departures to the other tabs as collaborators", async () => {
     const { env } = makeEnv();
     const { ctx, addWs } = makeRoomCtx();
@@ -848,10 +852,15 @@ describe("presence and tab RPC", () => {
     expect(res.status).toBe(426);
   });
 
-  it("screenshot without an open tab fails with guidance", { timeout: 15000 }, async () => {
+  it("screenshot without an open tab fails with guidance", async () => {
     const { env } = makeEnv();
     const room = await makeRoom(env);
-    await expect(room.screenshot()).rejects.toThrow("No canvas tab is open");
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    await Promise.all([
+      expect(room.screenshot()).rejects.toThrow("No canvas tab is open"),
+      // Covers the whole wait for a tab to reconnect.
+      vi.advanceTimersByTimeAsync(3_000),
+    ]);
   });
 });
 
