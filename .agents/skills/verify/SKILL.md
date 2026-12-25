@@ -75,12 +75,12 @@ Everything goes in `$EVIDENCE`, outside the repository. Open every screenshot. P
 ```sh
 pw close
 kill $APP; wait $APP
-portless list --json; portless proxy stop
+portless list --json; [ -s "$PORTLESS_STATE_DIR/proxy.pid" ] && portless proxy stop
 rm -rf $STATE $RUN; unset CURL_CA_BUNDLE
 ls -d $EVIDENCE && git status --short
 ```
 
-Expect `{"routes":[]}` and `Proxy stopped.` If Launch failed because another process had the port, `proxy stop` can name a PID and leave it running: check that it is this run's portless, then `kill` it. Keep `$EVIDENCE`. The checkout must show only your own changes.
+Expect `{"routes":[]}` and `Proxy stopped.` If Launch failed because another process had the port, there is no proxy of this run and nothing is stopped. Keep `$EVIDENCE`. The checkout must show only your own changes.
 
 ## Report
 
