@@ -30,7 +30,7 @@ call $ALICE get_scene "$(on '{}')" > $EVIDENCE/scene.json; jq -c '.result.struct
 inspect --header "Authorization: Bearer $ALICE" --method tools/call --tool-name open_canvas --app-info | jq .appInfo.hasApp
 # Bob uses the link: "invalid or revoked diagram link", exit 5. In the browser: 403.
 call $BOB get_scene "$(on '{}')" > $EVIDENCE/bob.json 2>&1; echo "exit $?"; head -1 $EVIDENCE/bob.json | jq -c .result
-curl -s -w ' %{http_code}\n' -b $EVIDENCE/bob.jar $BOARD
+request -s -w ' %{http_code}\n' -b $EVIDENCE/bob.jar $BOARD
 # The read-only client edits: "Insufficient scope", exit 1.
 call $READER apply_patch "$(on '{ops: [{op: "remove", target: "API"}]}')"; echo "exit $?"
 # An empty batch: "Too small", exit 5.

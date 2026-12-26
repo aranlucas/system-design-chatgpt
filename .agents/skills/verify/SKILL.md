@@ -7,45 +7,86 @@ description: Verify system-design-chatgpt by running the app and Worker locally,
 
 `pnpm ci:check` covers the suites. This drives what they fake: sign-in, OAuth consent, the Durable Object room and live edits. `test/verify/` replaces shared auth only; its users `alice` and `bob` are made up. It never reads `.env` or `.dev.vars`.
 
-Run everything from the repository root in one zsh shell, after `pnpm install`.
+Run from the repository root in one fresh zsh. Use one run at a time. After edits, clean up and relaunch.
 
 ## Launch
 
-The server runs through portless, as `pnpm dev` does, but with a private proxy. Sign-in needs HTTPS, so the proxy makes its own certificate authority, which only these commands trust. Runs in two checkouts can share a machine; two runs in one checkout cannot, because they share `$STATE`.
+Use a private HTTPS portless proxy without installing its CA. Copy tracked and nonignored working files except environment files. Install and run with an empty home, local D1 and a private Worker registry. Keep the printed recovery line.
 
 ```sh
-EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; RUN=$(mktemp -d) && : > "$RUN/.verify-run" || RUN=; STATE=.cloudflare/verify; NAME=verify.system-design-chatgpt
-DB=44457e48-2445-4405-abc3-f5b514c6bee5
-export MCP_STORAGE_DIR=$EVIDENCE/inspector PORTLESS_STATE_DIR=$RUN/portless PORTLESS_HTTPS=1 PORTLESS_SYNC_HOSTS=0
-export PORTLESS_PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
-export CURL_CA_BUNDLE=$PORTLESS_STATE_DIR/ca.pem
-portless() { node_modules/.bin/portless "$@"; }
-app() { exec node_modules/.bin/portless run --no-worktree --name $NAME node_modules/.bin/vite dev -c test/verify/vite.config.ts; }
+setopt interactivecomments pipefail
+NAME=verify.system-design-chatgpt DB=44457e48-2445-4405-abc3-f5b514c6bee5
+files() { git ls-files -coz --exclude-standard -- ':!.env*' ':!.dev.vars*' ':!**/.env*' ':!**/.dev.vars*'; }
+iso() { env -i "${private_env[@]}" "$@" </dev/null; }
+pl() { (cd "$RUN/app" && iso node_modules/.bin/portless "$@"); }
+local_http() { curl -q --noproxy '*' --cacert "$RUN/portless/ca.pem" -m 10 "$@"; }
 launch() {
-  rm -rf $STATE
-  portless proxy start --https --unprivileged --skip-trust -p $PORTLESS_PORT < /dev/null &&
-  pnpm build:view > $EVIDENCE/views.log 2>&1 &&
-    pnpm exec cf d1 migrations apply $DB --local --persist-to $STATE --dir migrations < /dev/null || return 1
-  app > $EVIDENCE/app.log 2>&1 < /dev/null & APP=$!
-  URL=$(portless get $NAME --no-worktree)
-  curl -sf -m 10 --retry 60 --retry-delay 1 --retry-all-errors $URL/.well-known/oauth-protected-resource/mcp | jq -e ".resource == \"$URL/mcp\""
+  local tmp
+  APP= PORT= URL= RUN= CHECKED= OWNER= EVIDENCE=
+  ps -p $$ -o pid= | grep -w "$$" >/dev/null && lsof -a -p $$ -d cwd -Fp | grep -Fx "p$$" >/dev/null || return 1
+  tmp=$(mktemp -d /tmp/verify-sdc.XXXXXXXX) && [ -n "$tmp" ] && RUN=$(cd "$tmp" && pwd -P) || return 1
+  EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)} && [ -n "$EVIDENCE" ] || return 1
+  EVIDENCE=${EVIDENCE:A}
+  [[ $EVIDENCE/ != ${PWD:A}/* && $EVIDENCE/ != $RUN/* ]] && mkdir -p "$EVIDENCE" && mkdir "$RUN/home" "$RUN/app" || return 1
+  ID=$(stat -f '%d:%i' "$EVIDENCE") && OWNER=$(uuidgen) && [ -n "$OWNER" ] && (set -C; echo "$OWNER $RUN $EVIDENCE $ID" > "$RUN/.verify-run") || return 1
+  printf 'RUN=%q OWNER=%q EVIDENCE=%q\n' "$RUN" "$OWNER" "$EVIDENCE"
+  files > "$RUN/files" && tar --null -cf - -T "$RUN/files" > "$RUN/copy.tar" && tar -xf "$RUN/copy.tar" -C "$RUN/app" || return 1
+  private_env=(PATH="$PATH" HOME="$RUN/home" HUSKY=0 CI=1 RAYON_NUM_THREADS=2 \
+  PORTLESS_STATE_DIR="$RUN/portless" PORTLESS_HTTPS=1 PORTLESS_SYNC_HOSTS=0 \
+  CLOUDFLARE_DEV_REGISTRY_PATH="$RUN/registry" MCP_STORAGE_DIR="$RUN/inspector")
+  (cd "$RUN/app" && iso pnpm install --frozen-lockfile && iso pnpm build:view &&
+    shasum public/mcp-{view,workspace}.html > "$RUN/views" &&
+    iso pnpm exec cf d1 migrations apply "$DB" --local --persist-to "$RUN/app/.cloudflare/local-state" --dir migrations &&
+    iso npm install --no-audit --prefix "$RUN/cli" @modelcontextprotocol/inspector@2.20.0 @playwright/cli@0.1.27) > "$EVIDENCE/build.log" 2>&1 || return 1
+  PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})') &&
+    private_env+=("PORTLESS_PORT=$PORT") && pl proxy start --https --unprivileged --skip-trust -p "$PORT" || return 1
+  (cd "$RUN/app" && exec env -i "${private_env[@]}" node_modules/.bin/portless run --no-worktree --name "$NAME" node_modules/.bin/vite dev -c test/verify/vite.config.ts) </dev/null > "$EVIDENCE/app.log" 2>&1 & APP=$!
+  echo "$APP" > "$RUN/app.pid" || return 1
+  URL="https://$NAME.localhost:$PORT"
+  local_http -sf --retry 60 --retry-delay 1 --retry-all-errors "$URL/.well-known/oauth-protected-resource/mcp" | jq -e --arg u "$URL/mcp" '.resource == $u'
 }
-launch; echo "launch $?"
+launch
 ```
 
-`true` and `launch 0` mean the Worker answers under its own URL. If not, read the logs in `$EVIDENCE` and stop.
+Expect `true`. On failure, read the logs in `$EVIDENCE`, clean up and stop.
 
 ## Helpers
 
 ```sh
-inspect() { NODE_EXTRA_CA_CERTS=$PORTLESS_STATE_DIR/ca.pem npx -y @modelcontextprotocol/inspector@2.20.0 --cli --server-url $URL/mcp --stored-auth-only --format json "$@"; }
+owned() {
+  local id
+  [ -n "$OWNER" ] && [ -d "$RUN" ] && [ -d "$EVIDENCE" ] && [ -f "$RUN/.verify-run" ] &&
+    [ "$RUN" = "$(cd "$RUN" && pwd -P)" ] && [ "$EVIDENCE" = "$(cd "$EVIDENCE" && pwd -P)" ] &&
+    id=$(stat -f '%d:%i' "$EVIDENCE") && [ "$(cat "$RUN/.verify-run")" = "$OWNER $RUN $EVIDENCE $id" ]
+}
+current() {
+  files | cmp - "$RUN/files" &&
+    tar --null -cf - -T "$RUN/files" | cmp - "$RUN/copy.tar" &&
+    [ "$(xargs -0 shasum -a 256 < "$RUN/files" | shasum)" = "$(cd "$RUN/app" && xargs -0 shasum -a 256 < "$RUN/files" | shasum)" ] &&
+    (cd "$RUN/app" &&
+      [ public/mcp-view.html -nt "$RUN/copy.tar" ] && [ public/mcp-workspace.html -nt "$RUN/copy.tar" ] && shasum -c "$RUN/views")
+}
+doctor() {
+  local redirect
+  CHECKED=
+  owned && [ -n "$APP" ] && [ "$(cat "$RUN/app.pid")" = "$APP" ] && [ "$URL" = "https://$NAME.localhost:$PORT" ] &&
+    pl doctor | grep -F 'PID file points to the responding proxy' &&
+    pl list --json | jq -e --arg h "$NAME.localhost" --arg p "$APP" '[.routes[] | [.hostname, (.pid|tostring)]] == [[$h,$p]]' &&
+    lsof -a -p "$APP" -d cwd -Fn | grep -Fx "n$RUN/app" && current && echo "views current" &&
+    local_http -sf "$URL/.well-known/oauth-protected-resource/mcp" | jq -e --arg u "$URL/mcp" '.resource == $u' &&
+    redirect=$(local_http -s -o /dev/null -w '%{redirect_url}' "$URL/api/auth/login") && [[ $redirect == "$URL/verify/authorize?"* ]] &&
+    echo "fake auth" && CHECKED=$RUN
+}
+ready() { [ -n "$CHECKED" ] && [ "$CHECKED" = "$RUN" ] && doctor >/dev/null || { echo "STOP: run Doctor" >&2; return 1; }; }
+request() { ready && local_http "$@"; }
+inspect() { ready && iso env NODE_EXTRA_CA_CERTS="$RUN/portless/ca.pem" "$RUN/cli/node_modules/.bin/mcp-inspector" --cli --server-url "$URL/mcp" --stored-auth-only --format json "$@"; }
 call() { inspect --header "Authorization: Bearer $1" --method tools/call --tool-name $2 --tool-args-json "$3"; }
 on() { jq -nc --arg diagram $BOARD "{diagram: \$diagram} + $1"; }
 labels() { call $ALICE get_scene "$(on '{}')" | jq -c '[.result.structuredContent.nodes[].label]'; }
-sql() { jq -n --arg sql "$1" '{sql: $sql}' | curl -s $URL/cdn-cgi/local/explorer/api/d1/database/$DB/raw -H 'Content-Type: application/json' --data @- | jq -c '.result[0].results.rows[]'; }
-pw() { (cd $EVIDENCE && npx -y @playwright/cli@0.1.27 -s=verify-$APP "$@"); }
-page() { pw --raw run-code "async page => { $1; return 'done'; }"; }
-see() { page "await page.$1.first().waitFor({ timeout: 15000 })"; }
+sql() { jq -n --arg sql "$1" '{sql: $sql}' | request -s $URL/cdn-cgi/local/explorer/api/d1/database/$DB/raw -H 'Content-Type: application/json' --data @- | jq -c '.result[0].results.rows[]'; }
+pw() { ready && (cd "$EVIDENCE" && iso "$RUN/cli/node_modules/.bin/playwright-cli" -s="$OWNER" "$@"); }
+drive_page() { pw --raw run-code "async page => { $1; return 'done'; }"; }
+see() { drive_page "await page.$1.first().waitFor({ timeout: 15000 })"; }
 ```
 
 `on` adds the board's link to tool arguments. `see` waits for a Playwright locator. `sql` reads the local D1 database.
@@ -53,14 +94,10 @@ see() { page "await page.$1.first().waitFor({ timeout: 15000 })"; }
 ## Doctor
 
 ```sh
-portless doctor > $EVIDENCE/portless.txt && echo "proxy is ours"
-[ "$(portless list --json | jq -r '.routes[] | "\(.hostname) \(.pid)"')" = "$NAME.localhost $APP" ] && echo "route is ours"
-lsof -a -p $APP -d cwd -Fn | grep -qxF "n$(pwd -P)" && echo "this checkout"
-[ -z "$(find src/view src/shared vite.views.config.ts -type f -newer public/mcp-view.html)" ] && echo "views current"
-curl -s -o /dev/null -w '%{redirect_url}\n' $URL/api/auth/login | grep -q "^$URL/verify/authorize" && echo "fake auth"
+doctor
 ```
 
-Expect all five lines. If one is missing, do not drive this instance. Vite serves the app and Worker from source, so only the MCP App views can be stale.
+Expect the responding proxy, matching route, private app path, current views, matching resource and fake auth. Stop on any failure. Helpers recheck before acting.
 
 ## Drive
 
@@ -72,15 +109,50 @@ Everything goes in `$EVIDENCE`, outside the repository. Open every screenshot. P
 
 ## Clean up
 
-```sh
-pw close
-kill $APP; wait $APP
-portless list --json; [ -s "$PORTLESS_STATE_DIR/proxy.pid" ] && portless proxy stop
-rm -rf $STATE; [ -f "${RUN:?}/.verify-run" ] && rm -rf "$RUN"; unset CURL_CA_BUNDLE
-ls -d $EVIDENCE && git status --short
-```
+After interruption or a crash, paste the recovery line in a fresh shell first. Keep other processes out of the private directory. Discover surviving children by working directory, never by a saved PID alone. If inspection fails, retry before leaving.
 
-Expect `{"routes":[]}` and `Proxy stopped.` If Launch failed because another process had the port, there is no proxy of this run and nothing is stopped. Keep `$EVIDENCE`. The checkout must show only your own changes.
+```sh
+owned() {
+  local id
+  [ -n "$OWNER" ] && [ -d "$RUN" ] && [ -d "$EVIDENCE" ] && [ -f "$RUN/.verify-run" ] &&
+    [ "$RUN" = "$(cd "$RUN" && pwd -P)" ] && [ "$EVIDENCE" = "$(cd "$EVIDENCE" && pwd -P)" ] &&
+    id=$(stat -f '%d:%i' "$EVIDENCE") && [ "$(cat "$RUN/.verify-run")" = "$OWNER $RUN $EVIDENCE $id" ]
+}
+list_ours() {
+  local dirs pids p cmd file
+  ps -p $$ -o pid= | grep -w "$$" >/dev/null && dirs=$(lsof -nP -a -u "$(id -u)" -d cwd -Fpn) &&
+    printf '%s\n' "$dirs" | grep -Fx "p$$" >/dev/null || return 1
+  pids=$(printf '%s\n' "$dirs" | awk -v run="n$RUN/" '/^p/ {p=substr($0,2)} index($0 "/",run)==1 {print p}') || return 1
+  for file in "$RUN/app.pid" "$RUN/portless/proxy.pid"; do
+    [ -f "$file" ] || continue
+    p=$(cat "$file") && [[ $p =~ ^[1-9][0-9]*$ ]] || return 1
+    if kill -0 "$p" 2>/dev/null; then printf '%s\n' "$pids" | grep -Fx "$p" >/dev/null || return 1; fi
+  done
+  while read -r p; do
+    [ -n "$p" ] || continue
+    cmd=$(ps -ww -p "$p" -o command=) || return 1
+    case "$cmd" in
+      node\ "$RUN/app/node_modules/"*|*/node\ "$RUN/app/node_modules/"*|"$RUN/app/node_modules/"*) echo "$p" ;;
+      *) return 1 ;;
+    esac
+  done <<< "$pids"
+}
+clean_up() {
+  local pids sig
+  owned && list_ours >/dev/null || return 1
+  if [ -x "$RUN/cli/node_modules/.bin/playwright-cli" ]; then
+    (cd "$EVIDENCE" && env -i PATH="$PATH" HOME="$RUN/home" "$RUN/cli/node_modules/.bin/playwright-cli" -s="$OWNER" close) || return 1
+  fi
+  for sig in TERM TERM TERM KILL KILL; do
+    pids=$(list_ours) || return 1
+    [ -n "$pids" ] || break
+    printf '%s\n' "$pids" | xargs kill -"$sig"
+    sleep 0.5
+  done
+  pids=$(list_ours) && [ -z "$pids" ] && owned && rm -rf "${RUN:?}" && ls -d "$EVIDENCE" && git status --short
+}
+clean_up
+```
 
 ## Report
 
