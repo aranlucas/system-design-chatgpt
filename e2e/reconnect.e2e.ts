@@ -1,7 +1,16 @@
 /// <reference types="node" />
 import { readFileSync } from "node:fs";
 import { expect } from "e2e";
-import { test } from "@e2e-dev/web";
+import { test, type Browser } from "@e2e-dev/web";
+
+// Install before the socket opens so PartySocket uses the page clock for retries.
+test.beforeEach(async ({ browser }) => {
+  await browser.clock.install();
+});
+
+// The first two retries take 3 s and 3.9 s. Advance after checking the offline UI,
+// leaving the new socket below PartySocket's 5 s uptime threshold.
+const advanceReconnect = (browser: Browser) => browser.clock.runFor(4_000);
 
 const socketFixture = `
     window.__updates = [];
@@ -74,6 +83,7 @@ ${socketFixture}
     window.__socket.close();
     window.__socket.dispatchEvent(new CloseEvent('close', { code: 1006 }));
   }`);
+  await advanceReconnect(browser);
   await expect.poll(() => browser.evaluate("window.__socket.readyState")).toBe(1);
   await browser.evaluate(`async () => {
     const stored = window.__updates[1].elements;
@@ -195,6 +205,7 @@ for (const status of [401, 403]) {
       window.__socket.close();
       window.__socket.dispatchEvent(new CloseEvent('close', { code: 1001 }));
     }`);
+    await advanceReconnect(browser);
     await expect.poll(() => browser.evaluate("window.__upgradeClose")).toBe(1006);
     await expect(screen.getByRole("alert")).toBeVisible();
     await expect(screen.getByRole("link", { name: "Sign in again" })).toBeVisible();
@@ -232,6 +243,7 @@ test("an invalid message close keeps the canvas editable and reconnects", async 
   await expect(screen.getByText("Offline, reconnecting…")).toBeVisible();
   await expect(screen.getByRole("button", { name: "Download local copy" })).toHaveCount(0);
   await expect(screen.getByRole("alert")).toHaveCount(0);
+  await advanceReconnect(browser);
   await expect.poll(() => browser.evaluate(reconnected), { timeout: 10_000 }).toBe(true);
 });
 
@@ -293,6 +305,7 @@ test("a full board offers a local copy until the unsaved edit is stored", async 
   });
 
   const resend = async () => {
+    await advanceReconnect(browser);
     await expect.poll(() => browser.evaluate(reconnected), { timeout: 15_000 }).toBe(true);
     await browser.evaluate(`() => {
       window.__beforeInit = window.__updates.length;
@@ -423,6 +436,7 @@ for (const { title, deleted, contents } of [
     await browser.evaluate(addElement("extra"));
     await expect(download).toBeVisible();
     await browser.evaluate(deleteElements(deleted));
+    await advanceReconnect(browser);
     await expect(download).toHaveCount(0, { timeout: 15_000 });
     expect(await browser.evaluate(roomContents)).toEqual(contents);
   });
@@ -445,6 +459,7 @@ test("an unconfirmed element deleted while offline still sends its deletion", as
   await browser.evaluate(addElement("in-flight"));
   await expect.poll(() => browser.evaluate("window.__drop")).toBe(false);
   await browser.evaluate(deleteElements(["in-flight"]));
+  await advanceReconnect(browser);
   await expect
     .poll(() => browser.evaluate(roomContents), { timeout: 15_000 })
     .toEqual([
@@ -475,6 +490,7 @@ test("leaving warns only while a full board holds unsaved edits", async ({
 
     if (recover) {
       await browser.evaluate(deleteElements(["extra"]));
+      await advanceReconnect(browser);
       await expect(download).toHaveCount(0, { timeout: 15_000 });
     }
 
