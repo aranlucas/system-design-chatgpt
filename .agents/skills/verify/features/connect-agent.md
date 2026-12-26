@@ -14,25 +14,26 @@ Add `/mcp` as a server in an MCP client. The browser opens, you sign in, untick 
 
 ## Driving it with curl and MCP Inspector
 
-Preconditions: Doctor printed all five lines.
+Preconditions: Doctor passed.
 
 `authorize <user> <form fields>` registers a client, signs in and answers the consent page. `token <user> <scopes>` also exchanges the code. Both use the real authorization server, so a failure is a finding: read `consent.html` and `token.json` in `$EVIDENCE`.
 
 ```sh
 CALLBACK=http://127.0.0.1:9/cb
 authorize() {
+  ready || return 1
   JAR=$EVIDENCE/$1.jar; VERIFIER=$(openssl rand -hex 32)
   CHALLENGE=$(printf %s $VERIFIER | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d =)
-  CLIENT=$(jq -n --arg uri $CALLBACK '{client_name: "Verify", redirect_uris: [$uri], token_endpoint_auth_method: "none"}' | curl -s $URL/oauth/register -H 'Content-Type: application/json' --data @- | jq -r .client_id)
-  curl -sLG -b $JAR -c $JAR -H "X-Verify-User: $1" $URL/authorize -d response_type=code -d client_id=$CLIENT -d redirect_uri=$CALLBACK --data-urlencode "scope=mcp:read mcp:write" -d state=s -d resource=$URL/mcp -d code_challenge_method=S256 -d code_challenge=$CHALLENGE > $EVIDENCE/consent.html
+  CLIENT=$(jq -n --arg uri $CALLBACK '{client_name: "Verify", redirect_uris: [$uri], token_endpoint_auth_method: "none"}' | request -s $URL/oauth/register -H 'Content-Type: application/json' --data @- | jq -r .client_id)
+  request -sLG -b $JAR -c $JAR -H "X-Verify-User: $1" $URL/authorize -d response_type=code -d client_id=$CLIENT -d redirect_uri=$CALLBACK --data-urlencode "scope=mcp:read mcp:write" -d state=s -d resource=$URL/mcp -d code_challenge_method=S256 -d code_challenge=$CHALLENGE > $EVIDENCE/consent.html
   HANDLE=$(grep -o 'name="handle" value="[^"]*' $EVIDENCE/consent.html | cut -d'"' -f4)
-  REPLY=$(curl -s -o /dev/null -w '%{redirect_url}' -b $JAR -c $JAR -H "Origin: $URL" $URL/authorize -d handle=$HANDLE -d "$2")
+  REPLY=$(request -s -o /dev/null -w '%{redirect_url}' -b $JAR -c $JAR -H "Origin: $URL" $URL/authorize -d handle=$HANDLE -d "$2")
 }
 token() {
-  authorize $1 "decision=allow&$2"
+  authorize $1 "decision=allow&$2" || return 1
   CODE=$(echo $REPLY | sed 's/.*[?&]code=\([^&]*\).*/\1/')
   echo -n "grant_type=authorization_code&client_id=$CLIENT&redirect_uri=$CALLBACK&code_verifier=$VERIFIER&code=$CODE&resource=$URL/mcp" > $EVIDENCE/exchange
-  curl -s $URL/oauth/token -d @$EVIDENCE/exchange > $EVIDENCE/token.json; jq -r .access_token $EVIDENCE/token.json
+  request -s $URL/oauth/token -d @$EVIDENCE/exchange > $EVIDENCE/token.json; jq -r .access_token $EVIDENCE/token.json
 }
 ```
 
@@ -48,7 +49,7 @@ inspect --method tools/list; echo "exit $?"
 # Alice clicks Deny: the client gets error=access_denied and no code.
 authorize alice decision=deny; echo $REPLY
 # A client sends a used code again: invalid_grant.
-token bob "scope=mcp:read" > /dev/null; curl -s $URL/oauth/token -d @$EVIDENCE/exchange | jq -r .error
+token bob "scope=mcp:read" > /dev/null; request -s $URL/oauth/token -d @$EVIDENCE/exchange | jq -r .error
 ```
 
 ## Gotchas

@@ -18,14 +18,14 @@ Preconditions: `live-canvas.md` has run and its tab is still open, signed in as 
 
 ```sh
 # Save a version: the panel lists "Before cleanup", and D1 has it as a named version.
-page "await page.getByRole('button', { name: 'Versions', exact: true }).click()"
-page "await page.getByLabel('Version name').fill('Before cleanup'); await page.getByLabel('Version name').press('Enter')"
+drive_page "await page.getByRole('button', { name: 'Versions', exact: true }).click()"
+drive_page "await page.getByLabel('Version name').fill('Before cleanup'); await page.getByLabel('Version name').press('Enter')"
 see "getByRole('listitem').filter({ hasText: 'Before cleanup' })"
 sql "SELECT name, kind FROM snapshots WHERE diagram_id = '${BOARD##*/}' AND name = 'Before cleanup'"
 # The agent removes the API: the list no longer has API.
 call $ALICE apply_patch "$(on '{summary: "Drop the API", ops: [{op: "remove", target: "API"}]}')" > /dev/null; labels
 # Restore the version in the browser: the notice names it and API is back.
-page "await page.getByRole('listitem').filter({ hasText: 'Before cleanup' }).getByRole('button', { name: 'Restore' }).first().click(); await page.getByText(/Restored .Before cleanup/).waitFor()"
+drive_page "await page.getByRole('listitem').filter({ hasText: 'Before cleanup' }).getByRole('button', { name: 'Restore' }).first().click(); await page.getByText(/Restored .Before cleanup/).waitFor()"
 labels
 pw screenshot --filename=versions.png > /dev/null
 # The agent lists versions: includes the named one and an automatic one for "Drop the API".

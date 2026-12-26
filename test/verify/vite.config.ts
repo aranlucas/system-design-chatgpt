@@ -14,7 +14,7 @@ export default defineConfig({
   plugins: [
     react(),
     cloudflare({
-      persistState: { path: path("../../.cloudflare/verify") },
+      persistState: { path: path("../../.cloudflare/local-state") },
       types: { generate: false },
       // Servers that start together can pick the same inspector port.
       inspectorPort: false,
