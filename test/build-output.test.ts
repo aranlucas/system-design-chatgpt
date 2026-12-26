@@ -42,7 +42,12 @@ function build(script: "build" | "build:preview") {
   const result = spawnSync("pnpm", ["run", script], {
     cwd: project,
     encoding: "utf8",
-    env: { ...process.env, GITHUB_SHA: "test-revision" },
+    env: {
+      ...process.env,
+      GITHUB_SHA: "test-revision",
+      // A fixture install can relink the checkout's dependencies into this temporary copy.
+      PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false",
+    },
   });
 
   expect(result.status, result.stderr || result.stdout).toBe(0);
